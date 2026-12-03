@@ -583,10 +583,10 @@ Inspect the separate cleanup result; do not force removal to resolve a skip.
 
 ### Local browser console
 
-With tmux installed, run `yy web enable` once per machine. Open
+With tmux installed, build this checkout and run `./dist/bin/yylo.sh web enable` once per machine. The installed `yy` command needs a build that includes the `web` subcommand. Open
 http://127.0.0.1:4876 and sign in with the generated PASSWORD in
 `~/.yylo/web/.env`. Keep this file private. Restart after changing it.
-Use `yy web status`, `yy web disable`, or `yy web serve` for foreground use.
+Use `./dist/bin/yylo.sh web status` to inspect the listener, `./dist/bin/yylo.sh web disable` to stop it, or `./dist/bin/yylo.sh web serve` for foreground use.
 Set YYLO_WEB_PORT consistently to use another port. Disabling leaves tmux running.
 
 Choose **New**, enter an absolute folder, and select an installed agent.
