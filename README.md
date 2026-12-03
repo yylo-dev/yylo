@@ -580,3 +580,30 @@ with `yy merge cleanup TASK_ID --dry-run`; use `--apply` only with cleanup autho
 Cleanup preserves branches and evidence, skips dirty/active/unknown worktrees and
 initialized submodules, and never changes a successful merge into a failed merge.
 Inspect the separate cleanup result; do not force removal to resolve a skip.
+
+### Local browser console
+
+With tmux installed, run `yy web enable` once per machine. Open
+http://127.0.0.1:4876 and sign in with the generated PASSWORD in
+`~/.yylo/web/.env`. Keep this file private. Restart after changing it.
+Use `yy web status`, `yy web disable`, or `yy web serve` for foreground use.
+Set YYLO_WEB_PORT consistently to use another port. Disabling leaves tmux running.
+
+Choose **New**, enter an absolute folder, and select an installed agent.
+Simple sends YYLO prompts and continues in a dedicated scope. Advanced opens
+a persistent local shell. Start a new session to change modes. Both modes are
+for the trusted machine owner. Anyone signed in can run commands with your
+account privileges. Keep the listener private. Login expires after a day or
+server restart. Local transcripts can contain sensitive output.
+
+Use Sessions to search titles and folders. Standard Pi JSONL history under
+`~/.pi/agent/sessions` (or PI_CODING_AGENT_DIR/sessions) supports explicit
+resume and native fork. Copy context starts another conversation with the last
+24,000 characters of a web transcript. Other providers' external histories
+are not imported. Live output uses bounded tmux scrollback and saves the last
+viewed snapshot. Inspect windows using `tmux -L yylo-web ls` and
+`tmux -L yylo-web attach -t SESSION`.
+
+On iPhone, Safari's Share → Add to Home Screen opens the standalone layout
+when a private connection to the host is available. The loopback listener
+alone is reachable only on the host. No network sharing is enabled.

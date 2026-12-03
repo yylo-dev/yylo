@@ -2316,6 +2316,14 @@ function configureCommandSurface(program: Command): void {
   configureLoopCommand(program);
   configureCapabilitiesCommand(program);
   configureTmuxCommand(program);
+  program
+    .command('web')
+    .description('Local YYLO browser console')
+    .argument('<action>', 'enable, disable, status or serve')
+    .action(async (action: string) => {
+      const { web } = await import('../cli/commands/web.js');
+      await web(action);
+    });
   configureBenchmarkCommand(program);
   setupCompletion(program);
   setupAliases(program);
@@ -2364,6 +2372,10 @@ async function main(): Promise<void> {
   // before Commander can consume --help or the `--` delimiter and before YYLO
   // loads configuration, installs assets, or touches session state.
   const initialArgs = process.argv.slice(2);
+  if (initialArgs[0] === 'web') {
+    await program.parseAsync(process.argv);
+    return;
+  }
   const initialLeading = classifyLeadingCommand(initialArgs);
   if (initialArgs[initialLeading.index] === 'benchmark') {
     await runBenchmarkDelegate(initialArgs.slice(initialLeading.index + 1));
