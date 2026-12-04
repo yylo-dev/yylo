@@ -464,11 +464,13 @@ def load_config(controller: Path) -> dict[str, Any]:
         raise TaskWorkspaceError(
             f"task workspace policy schema_version must be {CONFIG_SCHEMA}")
     cleanup = value.setdefault("cleanup", {"after_merge": False, "disposable_paths": []})
-    if (not isinstance(cleanup, dict) or set(cleanup) - {"after_merge", "disposable_paths"}
+    if (not isinstance(cleanup, dict) or set(cleanup) - {"after_merge", "disposable_paths", "submodules"}
             or not isinstance(cleanup.get("after_merge", False), bool)
             or not isinstance(cleanup.get("disposable_paths", []), list)):
         raise TaskWorkspaceError("cleanup requires boolean after_merge and disposable_paths list")
     cleanup.setdefault("after_merge", False)
+    if cleanup.get("submodules", {}) not in ({}, {"policy": "skip"}, {"policy": "preserve_then_remove"}):
+        raise TaskWorkspaceError("cleanup.submodules.policy must be skip or preserve_then_remove")
     cleanup.setdefault("disposable_paths", [])
     for item in cleanup["disposable_paths"]:
         if not isinstance(item, str) or normalized_relative(item, "cleanup disposable path") != item:

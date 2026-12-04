@@ -161,6 +161,22 @@ class NativeDeliveryTests(unittest.TestCase):
         again = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
         self.assertTrue(all(row["reason"] == "already_removed" for row in again["worktrees"]))
 
+    def test_bulk_rechecks_archived_delivery_and_preserves_unknown_tasks(self):
+        source, _ = self.cleanup_source()
+        self.f.runtime.land(self.f.controller, "TASK")
+        self.f.config["branch_prefix"] = "refs/heads/"
+        unknown = self.f.branch("UNKNOWN")
+        def rows(apply):
+            report = self.f.runtime.cleanup_all(self.f.controller, apply=apply)
+            return {r["task_id"]: r for r in report["tasks"]}
+        preview = rows(False)
+        self.assertEqual(preview["TASK"]["worktrees"][0]["status"], "eligible")
+        self.assertTrue(source.exists())
+        applied = rows(True)
+        self.assertEqual(applied["TASK"]["worktrees"][0]["status"], "removed")
+        self.assertEqual(applied["UNKNOWN"]["status"], "skipped")
+        self.assertTrue(unknown.exists())
+
     def test_cleanup_enabled_removes_only_declared_ignored_dependencies(self):
         source, _ = self.cleanup_source()
         dependencies = source / "node_modules"
@@ -291,6 +307,39 @@ class NativeDeliveryTests(unittest.TestCase):
             result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
         self.assertEqual(result["worktrees"][0]["reason"], "initialized_submodules")
         self.assertTrue(source.exists())
+
+    def test_private_module_archive_and_bulk_preview(self):
+        repo = self.f.repository
+        tree = self.f.root / "TASK"
+        command(repo, "worktree", "add", "-b", "task-TASK", str(tree), "target")
+        command(tree, "-c", "protocol.file.allow=always", "submodule", "add", str(repo), "backend")
+        command(tree, "config", "-f", ".gitmodules", "submodule.inactive.path", "inactive")
+        command(tree, "config", "-f", ".gitmodules", "submodule.inactive.url", str(repo))
+        command(tree, "update-index", "--add", "--cacheinfo", "160000", self.f.base, "inactive")
+        (tree / "inactive").mkdir()
+        command(tree, "commit", "-am", "module")
+        command(repo, "branch", "-f", "target", "task-TASK")
+        self.f.config["branch_prefix"] = "refs/heads/task-"
+        runtime = self.f.runtime
+        report = runtime.cleanup_all(self.f.controller)
+        self.assertEqual(report["tasks"][0]["status"], "skipped")
+        child = tree / "backend"
+        command(child, "branch", "private")
+        (child / "extra").write_text("keep")
+        def clean(apply):
+            return runtime.cleanup_worktree(repo, tree, "refs/heads/target", [], apply, True)
+        self.assertEqual(clean(True)["reason"], "dirty_submodule")
+        (child / "extra").unlink()
+        self.assertEqual(clean(False)["status"], "eligible")
+        with patch.object(runtime, "is_ancestor", side_effect=[True, True, False]):
+            self.assertEqual(clean(True)["status"], "failed")
+        self.assertTrue(child.exists())
+        result = clean(True)
+        self.assertEqual(result["status"], "removed", result)
+        archive = Path(result["archive"])
+        self.assertEqual(command(repo, "--git-dir", str(archive / "modules/backend"),
+                                 "--work-tree", str(archive / "checkout/backend"),
+                                 "rev-parse", "private"), self.f.base)
 
     def test_cleanup_malformed_receipt_does_not_fail_completed_delivery(self):
         source, _ = self.cleanup_source()

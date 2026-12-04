@@ -89,12 +89,16 @@ export function configureMergeCommand(
 
   merge.command('cleanup')
     .description('Preview eligible delivered worktrees; --apply explicitly removes them')
-    .argument('<task-id>', 'Merged task to inspect')
+    .argument('[task-id]', 'Merged task to inspect')
+    .option('--all', 'Reconcile registered task and candidate worktrees')
     .option('--dry-run', 'Preview only (default)')
     .option('--apply', 'Remove eligible worktrees, preserving branches and evidence')
-    .action((taskId: string, options: { apply?: boolean; dryRun?: boolean }) => {
+    .action((taskId: string | undefined, options: { all?: boolean; apply?: boolean; dryRun?: boolean }) => {
       if (options.apply && options.dryRun) throw new Error('--apply and --dry-run are mutually exclusive');
-      return invoke('cleanup', taskId, [options.apply ? '--apply' : '--dry-run']);
+      if (Boolean(taskId) === Boolean(options.all) || taskId?.startsWith('-')) {
+        throw new Error('Specify exactly one task ID or --all');
+      }
+      return invoke('cleanup', taskId ?? '--all', [options.apply ? '--apply' : '--dry-run']);
     });
 
   merge.command('project')

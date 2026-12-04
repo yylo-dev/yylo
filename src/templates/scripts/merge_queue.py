@@ -139,7 +139,7 @@ def full_task_record(controller: Path, task_id: str, record: dict[str, Any]) -> 
 
 
 def cleanup_worktree(repository: Path, path: Path, target: str,
-                     disposable: list[str], apply: bool) -> dict[str, Any]:
+                     disposable: list[str], apply: bool, preserve: bool = False) -> dict[str, Any]:
     row: dict[str, Any] = {"path": str(path), "status": "skipped"}
     def skip(reason: str) -> dict[str, Any]:
         return {**row, "reason": reason}
@@ -162,9 +162,45 @@ def cleanup_worktree(repository: Path, path: Path, target: str,
     if Path(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")) != Path(
             git(repository, "rev-parse", "--path-format=absolute", "--git-common-dir")):
         return skip("repository_identity_changed")
-    # Initialized submodules need a separate reviewed retention policy.
-    if any(line and line[0] != "-" for line in git(path, "submodule", "status").splitlines()):
+    initialized = any(line and line[0] != "-" for line in git(path, "submodule", "status").splitlines())
+    if initialized and not preserve:
         return skip("initialized_submodules")
+    modules = []
+    admin = Path(git(path, "rev-parse", "--absolute-git-dir"))
+    if (admin / "yylo-preservation").exists():
+        return skip("interrupted_preservation")
+    storage = admin / "modules"
+    if initialized:
+        for entry in git(path, "ls-files", "--stage", "-z").split("\0"):
+            if not entry.startswith("160000 "):
+                continue
+            meta, name = entry.split("\t", 1)
+            child = path / name
+            if child.resolve() != child:
+                return skip("unsupported_submodule_layout")
+            if not child.exists() or (child.is_dir() and not any(child.iterdir())):
+                continue
+            if not (child / ".git").is_file():
+                return skip("unsupported_submodule_layout")
+            db = Path(git(child, "rev-parse", "--absolute-git-dir"))
+            if (child.resolve() != child or db.resolve() != db or db.parent != storage
+                    or git(child, "rev-parse", "--show-toplevel") != str(child)
+                    or git(child, "rev-parse", "--path-format=absolute", "--git-common-dir") != str(db)
+                    or any((db / item).exists() for item in (
+                        "worktrees", "modules", "objects/info/alternates", "MERGE_HEAD",
+                        "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge",
+                        "rebase-apply", "sequencer", "index.lock"))):
+                return skip("unsupported_submodule_layout")
+            if (ref_sha(child, "HEAD") != meta.split()[1]
+                    or git(child, "status", "--porcelain", "--ignored", "--untracked-files=all",
+                           "--ignore-submodules=none")):
+                return skip("dirty_submodule")
+            modules.append((child, db, meta.split()[1]))
+        if not modules or set(storage.iterdir()) != {db for _, db, _ in modules}:
+            return skip("unknown_submodule_storage")
+        row["preserve"] = [str(child) for child, _, _ in modules]
+    elif storage.exists():
+        return skip("unknown_submodule_storage")
     for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"):
         if Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", marker)).exists():
             return skip("git_operation_in_progress")
@@ -185,12 +221,102 @@ def cleanup_worktree(repository: Path, path: Path, target: str,
             if current.is_symlink():
                 return skip("ignored_path_symlink")
     if not apply:
+        retained = {child for child, _, _ in modules}
+        size = 0
+        try:
+            for directory, dirs, files in os.walk(path):
+                dirs[:] = [d for d in dirs if Path(directory, d) not in retained]
+                size += sum(Path(directory, f).lstat().st_blocks * 512 for f in files)
+            row["estimated_reclaimable_bytes"] = size
+        except OSError:
+            row["estimated_reclaimable_bytes"] = None
         return {**row, "status": "eligible", "head": head}
     if ref_sha(path, "HEAD") != head or not is_ancestor(repository, head, ref_sha(repository, target)):
         return skip("identity_changed_before_removal")
+    if modules:
+        return preserve_and_remove(repository, path, storage, modules, row, head, target)
     removed = git_result(repository, "worktree", "remove", str(path))
     return {**row, "status": "removed" if removed.returncode == 0 else "failed",
             "reason": None if removed.returncode == 0 else "git_worktree_remove_refused"}
+
+
+def preserve_and_remove(repository, path, storage, modules, row, head, target):
+    # Rename on one filesystem. Keep both the original checkout and the entire
+    # private object database (including reflogs and unreachable local commits).
+    common = Path(git(repository, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    archive = Path(tempfile.mkdtemp(prefix="yylo-preserved-", dir=common))
+    row["archive"] = str(archive)
+    moves = [(child, archive / "checkout" / child.relative_to(path)) for child, _, _ in modules]
+    moves.append((storage, archive / "modules"))
+    marker = storage.parent / "yylo-preservation"
+    placeholders = set()
+    moved = []
+    try:
+        (archive / "restore.json").write_text(json.dumps({
+            "head": head, "moves": [[str(a), str(b)] for a, b in moves],
+            "modules": [[str(c.relative_to(path)), db.name, sha] for c, db, sha in modules]
+        }, indent=2))
+        with marker.open("x") as stream:
+            stream.write(str(archive))
+        for source, dest in moves:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(dest)
+            moved.append((source, dest))
+            if source != storage:
+                source.mkdir()
+                placeholders.add(source)
+        for child, db, sha in modules:
+            tree = archive / "checkout" / child.relative_to(path)
+            args = ("--git-dir", str(archive / "modules" / db.name), "--work-tree", str(tree))
+            if git(repository, *args, "rev-parse", "HEAD") != sha:
+                raise DeliveryError("archived HEAD changed")
+            git(repository, *args, "fsck", "--full", "--no-dangling")
+        if ref_sha(path, "HEAD") != head or not is_ancestor(repository, head, ref_sha(repository, target)):
+            raise DeliveryError("target or worktree changed")
+        git(repository, "worktree", "remove", str(path))
+        return {**row, "status": "removed"}
+    except (OSError, DeliveryError) as exc:
+        for source, dest in reversed(moved):
+            try:
+                if source in placeholders:
+                    source.rmdir()
+                if not path.exists() or source.exists() or source.is_symlink():
+                    break
+                dest.rename(source)
+            except OSError:
+                break
+        else:
+            if marker.exists() and marker.read_text() == str(archive):
+                marker.unlink()
+        return {**row, "status": "failed", "reason": str(exc)}
+
+
+def cleanup_all(controller, *, apply=False):
+    config, repository, _ = roots(controller)
+    prefix = "branch " + config["branch_prefix"]
+    tasks = {}
+    unmatched = []
+    for block in git(repository, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        fields = block.split("\0")
+        path = Path(fields[0].removeprefix("worktree "))
+        task = next((f[len(prefix):] for f in fields if f.startswith(prefix)), "")
+        candidates = controller / ".juno_task/runtime/native-merge"
+        if path.is_relative_to(candidates) and path.name == "candidate":
+            task = path.relative_to(candidates).parts[0]
+        if TASK_RE.fullmatch(task):
+            tasks.setdefault(task, []).append(str(path))
+        else:
+            unmatched.append(str(path))
+    results = []
+    for task in sorted(tasks):
+        try:
+            results.append({**cleanup(controller, task, apply=apply), "registered": tasks[task],
+                            "delivery": "MERGED"})
+        except Exception as exc:
+            results.append({"task_id": task, "registered": tasks[task], "status": "skipped",
+                            "reason": str(exc)})
+    return {"schema_version": "yylo_bulk_cleanup.v1", "operation": "apply" if apply else "preview",
+            "tasks": results, "unmatched": unmatched}
 
 
 def cleanup(controller: Path, task_id: str, *, apply: bool = False) -> dict[str, Any]:
@@ -237,7 +363,9 @@ def cleanup(controller: Path, task_id: str, *, apply: bool = False) -> dict[str,
             if any(path == item or path in item.parents for item in protected):
                 results.append({"path": str(path), "status": "skipped", "reason": "protected_worktree"})
             else:
-                results.append(cleanup_worktree(repository, path, target_ref, disposable, apply))
+                results.append(cleanup_worktree(repository, path, target_ref, disposable, apply,
+                                                config.get("cleanup", {}).get("submodules", {}).get("policy")
+                                                == "preserve_then_remove"))
     result = {"schema_version": "juno_worktree_cleanup.v1", "task_id": task_id,
               "operation": "apply" if apply else "preview", "worktrees": results}
     if apply:
@@ -458,7 +586,9 @@ def parser() -> argparse.ArgumentParser:
     projection = commands.add_parser("project")
     projection.add_argument("task")
     clean = commands.add_parser("cleanup")
-    clean.add_argument("task")
+    scope = clean.add_mutually_exclusive_group(required=True)
+    scope.add_argument("task", nargs="?")
+    scope.add_argument("--all", action="store_true")
     mode = clean.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
@@ -475,7 +605,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             result = land(controller, args.task, candidate_sha=args.candidate,
                           expected_target=args.expected_target)
         elif args.operation == "cleanup":
-            result = cleanup(controller, args.task, apply=args.apply)
+            result = (cleanup_all(controller, apply=args.apply) if args.all else
+                      cleanup(controller, args.task, apply=args.apply))
         else:
             result = project(controller, args.task)
         print(json.dumps(result, sort_keys=True))

@@ -45,6 +45,8 @@ describe('native Git merge CLI', () => {
     { argv: ['status', 'T123'], expected: ['status', 'T123'] },
     { argv: ['land', 'T123'], expected: ['land', 'T123', []] },
     { argv: ['project', 'T123'], expected: ['project', 'T123'] },
+    { argv: ['cleanup', '--all'], expected: ['cleanup', '--all', ['--dry-run']] },
+    { argv: ['cleanup', '--all', '--apply'], expected: ['cleanup', '--all', ['--apply']] },
     { argv: ['cleanup', 'T123'], expected: ['cleanup', 'T123', ['--dry-run']] },
     { argv: ['cleanup', 'T123', '--apply'], expected: ['cleanup', 'T123', ['--apply']] },
   ] as const)('forwards $argv', async ({ argv, expected }) => {
