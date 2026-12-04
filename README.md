@@ -127,6 +127,7 @@ shipping a CLI that requires it; publication remains separately authorized.
 | Validation evidence | `evidence run|status|await` | Content-addressed task evidence tied to exact inputs. |
 | Repository topology | `info`, `where`, `doctor workspace`, `integration` | Read-only discovery is separate from guarded sync/repair/push. |
 | Feature lifecycle | `task start|run|status|checkpoint|preflight|finish` | Implementation belongs in the returned exact-base task worktree. |
+| Worktree cleanup | `merge cleanup TASK_ID`, `merge cleanup --all` | [Preview or remove eligible delivered worktrees](#optional-post-merge-worktree-cleanup). |
 | Protected delivery | `merge status [TASK_ID]`, `merge land TASK_ID`, `merge project TASK_ID` | One-task native Git composition plus expected-old ref update; Ledger projection is separate and retryable. |
 | Maintainer release | repository `scripts/release-cli.sh` | Prepare is read-only; publish needs separate authority. |
 | Records/evaluation | `ledger`, `benchmark` | Transparent delegation to independently installed canonical packages. |
@@ -590,15 +591,57 @@ MIT.
 
 ### Optional post-merge worktree cleanup
 
-Post-merge worktree cleanup is opt-in. Controller task-workspace policy
-`cleanup.after_merge` defaults to `false`; `YYLO_WORKTREE_CLEANUP_AFTER_MERGE=true`
-or `false` overrides it. Explicit owner opt-in authorizes only eligible delivered
-worktrees. `cleanup.disposable_paths` lists exact relative dependency/build paths;
-ignored files outside those paths preserve the worktree. Preview retained worktrees
-with `yy merge cleanup TASK_ID --dry-run`; use `--apply` only with cleanup authority.
-Cleanup preserves branches and evidence, skips dirty/active/unknown worktrees and
-initialized submodules, and never changes a successful merge into a failed merge.
-Inspect the separate cleanup result; do not force removal to resolve a skip.
+Preview one delivered task with `yy merge cleanup TASK_ID --dry-run`.
+Check `yy merge cleanup --help` before using newer options. When the CLI and
+controller scripts support bulk cleanup, `yy merge cleanup --all --dry-run`
+groups registered task and candidate worktrees by task. Choose exactly one
+scope. Preview is the default. Review skips, unmatched paths and estimated
+reclaimable bytes. Only with authority for that scope, replace `--dry-run`
+with `--apply`. Each task is checked again. Inspect every result, including
+partial failures. Preserve branches and evidence. Never force a skipped removal.
+
+Automatic cleanup is separate. In `.juno_task/config/task-workspace.json`,
+`cleanup.after_merge` defaults to false. `YYLO_WORKTREE_CLEANUP_AFTER_MERGE`
+overrides it with true or false. Keep `cleanup.disposable_paths` limited to
+exact disposable paths. Unknown ignored content, active tasks and uncertain
+ownership prevent removal. Cleanup failure does not undo delivery.
+
+Initialized submodules are skipped by default. With matching controller support
+and owner approval, set `cleanup.submodules.policy` to `preserve_then_remove`.
+This retains clean private top-level checkouts and Git history in a
+`yylo-preserved-*` archive under the common Git directory. Dirty, shared and
+unsupported layouts stay in place. Archives consume space and may contain
+private data. Keep the reported archive and consult `restore.json` if interrupted.
+
+Merge these settings into the existing cleanup object to enable preservation
+while keeping automatic removal off. Retain any existing disposable paths.
+
+```json
+{
+  "cleanup": {
+    "after_merge": false,
+    "submodules": { "policy": "preserve_then_remove" }
+  }
+}
+```
+
+```sh
+yy merge cleanup TASK_ID --dry-run
+yy merge cleanup --all --dry-run
+# With explicit approval for the selected scope, choose one
+yy merge cleanup TASK_ID --apply
+yy merge cleanup --all --apply
+```
+
+Bulk apply checks current delivery evidence and released ownership for each
+task. It can remove some worktrees while retaining others. Inspect the per-task
+receipts and unmatched paths. Space estimates exclude archived module trees.
+Use explicit Git paths to inspect an archive because its original checkout
+pointers may refer to removed locations.
+
+```sh
+git --git-dir="$archive/modules/backend" --work-tree="$archive/checkout/backend" log --all
+```
 
 ### Local browser console
 
