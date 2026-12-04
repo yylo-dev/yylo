@@ -7,36 +7,39 @@ export const page = String.raw`<!doctype html>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <style>
+      :root {
+        color-scheme: light;
+        --bg: #fff;
+        --rail: #f5f6f4;
+        --ink: #202723;
+        --muted: #606963;
+        --line: #dde1dc;
+        --soft: #e5efe9;
+        --accent: #17634d;
+        --on: #fff;
+      }
+      :root.dark {
+        color-scheme: dark;
+        --bg: #181c1a;
+        --rail: #101412;
+        --ink: #edf1ee;
+        --muted: #adb9b1;
+        --line: #353d38;
+        --soft: #253d32;
+        --accent: #93d9b7;
+        --on: #10291e;
+      }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        background: #faf9f5;
-        color: #222c29;
-        font: 16px system-ui;
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.5 system-ui;
       }
       [hidden] {
         display: none !important;
-      }
-      header,
-      footer,
-      nav,
-      .row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      header {
-        padding: 14px 5%;
-        border-bottom: 1px solid #ddd;
-        background: white;
-      }
-      strong {
-        font: bold 26px Georgia;
-        letter-spacing: 1px;
-        margin-right: auto;
       }
       button,
       input,
@@ -44,124 +47,248 @@ export const page = String.raw`<!doctype html>
       textarea {
         font: inherit;
         color: inherit;
-        background: white;
-        border: 1px solid #c9cec9;
-        border-radius: 8px;
-        padding: 11px;
+        background: transparent;
+        border: 0;
+        border-radius: 10px;
+        padding: 9px;
         min-width: 0;
       }
       button {
         cursor: pointer;
+        min-height: 40px;
       }
       button:hover,
-      button[aria-current='true'] {
-        background: #e2eee7;
+      button.active {
+        background: var(--soft);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      input,
+      select {
+        border: 1px solid var(--line);
+        background: var(--bg);
+        width: 100%;
+        font-size: 16px;
+      }
+      label {
+        display: block;
+        margin: 14px 0;
+      }
+      small,
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .row,
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .clip {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .primary {
-        background: #17493c;
-        color: white;
+        background: var(--accent);
+        color: var(--on);
+        padding-inline: 16px;
       }
       .primary:hover {
-        background: #236452;
+        background: var(--accent);
+        filter: brightness(0.93);
       }
-      main {
-        max-width: 1150px;
-        margin: auto;
-        display: grid;
-        grid-template-columns: 280px minmax(0, 1fr);
-        height: calc(100dvh - 80px);
+      #login,
+      dialog {
+        width: min(92vw, 390px);
+        padding: 24px;
+        background: var(--bg);
+        color: inherit;
+        border: 1px solid var(--line);
+        border-radius: 18px;
       }
-      aside,
-      article {
-        padding: 20px;
-        min-height: 0;
+      #login {
+        margin: 15vh auto;
+      }
+      dialog::backdrop,
+      #shade {
+        background: #0006;
+      }
+      #app {
+        display: flex;
+        height: 100dvh;
+        overflow: hidden;
       }
       aside {
-        overflow: auto;
-        border-right: 1px solid #ddd;
+        width: 285px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        background: var(--rail);
+        border-right: 1px solid var(--line);
+        padding: 12px 12px max(12px, env(safe-area-inset-bottom));
       }
-      aside > *,
-      nav button,
-      textarea {
-        width: 100%;
+      .brand {
+        letter-spacing: 0.12em;
+        font-weight: 750;
+      }
+      nav {
+        overflow: auto;
+        flex: 1;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding: 10px 4px;
+        overflow-wrap: anywhere;
       }
       nav button {
         text-align: left;
-        overflow-wrap: anywhere;
+        width: 100%;
+        padding: 7px 12px;
       }
-      small {
+      nav small {
         display: block;
-        color: #58655f;
-        margin: 6px 0;
-        overflow-wrap: anywhere;
       }
-      article {
+      details {
+        margin-bottom: 6px;
+      }
+      .dot {
+        color: var(--accent);
+        font-size: 12px;
+      }
+      main {
+        flex: 1;
+        min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+      }
+      header {
+        height: 48px;
+        flex: none;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line);
+        transition: margin 0.16s;
+      }
+      header.away {
+        margin-top: -48px;
+      }
+      header:has(:focus-visible) {
+        margin-top: 0;
+      }
+      #feed {
+        overflow: auto;
+        flex: 1;
+        overflow-anchor: none;
+        padding: 20px 16px;
+        scrollbar-gutter: stable;
+      }
+      #messages,
+      #compose {
+        max-width: 760px;
+        margin: auto;
+        width: 100%;
+      }
+      section {
+        margin: 0 0 24px;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        font-size: 16px;
+        line-height: 1.65;
+      }
+      section.user {
+        margin-left: auto;
+        width: fit-content;
+        max-width: 88%;
+        padding: 10px 16px;
+        background: var(--soft);
+        border-radius: 18px 18px 4px 18px;
+      }
+      section.terminal,
+      section.history {
+        font:
+          14px/1.55 ui-monospace,
+          monospace;
+      }
+      section small {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 5px;
+      }
+      #empty {
+        text-align: center;
+        margin: 18vh auto 0;
+      }
+      h1 {
+        font-size: clamp(24px, 4vw, 34px);
+        letter-spacing: -0.04em;
+        margin: 4px;
       }
       h2 {
-        font: 26px Georgia;
-        margin: 6px 0;
-      }
-      pre {
-        flex: 1;
-        overflow: auto;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        font: 16px/1.6 system-ui;
         margin: 0;
-        padding: 18px;
-        background: white;
-        border: 1px solid #ddd;
-        border-radius: 10px;
       }
-      .shell {
-        font: 14px/1.5 monospace;
-        background: #172720;
-        color: white;
+      #dock {
+        padding: 0 14px max(14px, env(safe-area-inset-bottom));
       }
-      #folder {
-        flex: 1;
+      #compose {
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 7px;
+        box-shadow: 0 4px 20px #00000009;
       }
-      #login {
-        max-width: 360px;
-        margin: 12vh auto;
-        padding: 22px;
+      #compose:focus-within {
+        border-color: var(--accent);
       }
-      #login > * {
+      textarea {
         width: 100%;
-        margin-bottom: 14px;
-      }
-      #notice {
-        color: #973624;
-        padding: 0 5%;
-        overflow-wrap: anywhere;
-      }
-      footer {
-        padding-bottom: env(safe-area-inset-bottom);
+        resize: none;
+        display: block;
+        font-size: 16px;
+        max-height: 25vh;
       }
       #send {
-        margin-left: auto;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        padding: 0;
       }
-      @media (max-width: 680px) {
-        main {
-          display: flex;
-          flex-direction: column;
-        }
-        aside,
-        article {
-          padding: 12px;
-        }
+      #notice {
+        color: var(--accent);
+        max-width: 760px;
+        margin: 0 auto;
+        overflow-wrap: anywhere;
+      }
+      #meta {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      #shade {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+      }
+      @media (max-width: 720px) {
         aside {
-          max-height: 40vh;
-          border: 0;
-        }
-        article {
-          flex: 1;
+          position: fixed;
+          inset: 0 auto 0 0;
+          z-index: 2;
+          width: min(88vw, 330px);
         }
         header {
-          padding: 9px;
+          padding: 0 5px;
+        }
+        #dock {
+          padding-inline: 9px;
         }
         button {
           min-height: 44px;
@@ -170,68 +297,175 @@ export const page = String.raw`<!doctype html>
     </style>
   </head>
   <body>
-    <header>
-      <strong>YYLO</strong><button id="browse" hidden>Sessions</button
-      ><button id="newChat" hidden>+ New</button><button id="logout" hidden>Sign out</button>
-    </header>
-    <div role="alert" id="notice"></div>
     <form id="login">
+      <span class="brand">YYLO</span>
       <h2>Local workspace</h2>
-      <label for="password">Password</label
-      ><input id="password" type="password" autocomplete="current-password" required /><button
-        class="primary"
-      >
-        Sign in
-      </button>
+      <label
+        >Password<input id="password" type="password" autocomplete="current-password" required
+      /></label>
+      <p id="authError" role="alert"></p>
+      <button class="primary">Sign in</button>
     </form>
-    <main hidden id="app">
+    <div id="app" hidden>
+      <div id="shade" hidden></div>
       <aside id="side">
-        <h2>Sessions</h2>
+        <div class="row">
+          <span class="brand grow">YYLO</span
+          ><button id="close" aria-label="Close sidebar">×</button>
+        </div>
+        <button class="primary" id="newChat">＋ New conversation</button>
         <input
-          type="search"
           id="search"
-          placeholder="Search title or folder"
-          aria-label="Search sessions"
+          type="search"
+          placeholder="Search conversations"
+          aria-label="Search conversations"
         />
+        <div class="row">
+          <small class="grow">PROJECTS</small><button id="add">＋ Add project</button>
+        </div>
         <nav id="items"></nav>
-      </aside>
-      <article>
-        <div class="row">
-          <select id="mode" aria-label="Mode">
-            <option value="simple">Simple · YYLO</option>
-            <option value="advanced">Advanced · Full shell</option>
-          </select>
-          <select id="agent" aria-label="Agent">
-            <option>pi</option>
-            <option>claude</option>
-            <option>codex</option>
-            <option>gemini</option>
-            <option>cursor</option>
-          </select>
-        </div>
-        <div class="row">
-          <input id="folder" aria-label="Working folder" placeholder="Absolute folder path" />
-        </div>
-        <small id="status"></small>
-        <pre id="output" tabindex="0"></pre>
-        <textarea id="prompt" rows="3" aria-label="Message or command"></textarea>
         <footer>
-          <button id="stop" hidden>Interrupt</button><button id="fork" hidden>Fork</button
-          ><button class="primary" id="send">Send</button>
+          <button id="theme">Theme</button><button id="sync">Refresh</button
+          ><button id="logout">Sign out</button>
         </footer>
-      </article>
-    </main>
+      </aside>
+      <main>
+        <header id="bar">
+          <button id="browse" aria-label="Toggle projects">☰</button
+          ><b class="grow clip" id="title">New conversation</b
+          ><button id="newTop" aria-label="New conversation">＋</button
+          ><button id="info" aria-label="Session details">•••</button>
+        </header>
+        <div id="feed" tabindex="0">
+          <div id="empty">
+            <small id="context"></small>
+            <h1>What are we working on?</h1>
+            <button id="choose">Choose project and agent</button>
+          </div>
+          <div id="messages" aria-label="Conversation"></div>
+        </div>
+        <div id="dock">
+          <div id="notice" role="status"></div>
+          <form id="compose">
+            <textarea
+              rows="1"
+              id="prompt"
+              aria-label="Message or command"
+              placeholder="Message your agent…"
+              required
+            ></textarea>
+            <footer>
+              <button type="button" class="clip" id="target"></button
+              ><small class="grow clip" id="status"></small
+              ><button type="button" id="stop" hidden>Stop</button
+              ><button id="send" class="primary" aria-label="Send" title="Send">
+                <svg
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 20V4M5 11l7-7 7 7" />
+                </svg>
+              </button>
+            </footer>
+          </form>
+        </div>
+      </main>
+    </div>
+    <dialog id="project">
+      <form id="projectForm">
+        <h2>Save project</h2>
+        <label>Name<input id="name" required maxlength="100" /></label
+        ><label
+          >Existing folder on this Mac<input
+            id="folder"
+            required
+            placeholder="/Users/me/code/project" /></label
+        ><small>Saving the same folder updates its name.</small>
+        <p id="projectError"></p>
+        <button type="button" data-close>Cancel</button><button class="primary">Save</button>
+      </form>
+    </dialog>
+    <dialog id="setup">
+      <h2>New conversation</h2>
+      <label>Project<select id="projects"></select></label
+      ><button id="another">＋ Add project</button
+      ><label
+        >Mode<select id="mode">
+          <option value="simple">Simple · YYLO</option>
+          <option value="advanced">Advanced · Full shell</option>
+        </select></label
+      ><label id="agentLabel"
+        >Agent<select id="agent">
+          <option>pi</option>
+          <option>claude</option>
+          <option>codex</option>
+          <option>gemini</option>
+          <option>cursor</option>
+        </select></label
+      >
+      <p id="warning" hidden>Full shell access as your local account.</p>
+      <button data-close>Cancel</button><button class="primary" id="start">Continue</button>
+    </dialog>
+    <dialog id="details">
+      <h2>Session details</h2>
+      <p id="meta"></p>
+      <button id="rename">Edit project</button><button id="unread">Mark unread</button
+      ><button id="fork">Copy context</button><button data-close>Done</button>
+    </dialog>
     <script>
-      const el = (id) => document.getElementById(id),
-        mobile = () => matchMedia('(max-width:680px)').matches;
-      let id = '',
+      const $ = (id) => document.getElementById(id),
+        mobile = matchMedia('(max-width:720px)'),
+        feed = $('feed'),
+        input = $('prompt');
+      let current = null,
+        folder = '',
+        projects = [],
         items = [],
+        agent = 'pi',
+        fork = false,
         busy = false,
-        version = 0;
-      function signed(on) {
-        el('app').hidden = !on;
-        el('login').hidden = on;
-        for (const k of ['browse', 'newChat', 'logout']) el(k).hidden = !on;
+        sending = false,
+        revision = 0,
+        previous = '',
+        lastScroll = 0,
+        query = 0;
+      const collapsed = new Set(),
+        drafts = new Map();
+      const date = (n) => (n ? new Date(n).toLocaleString() : 'Never');
+      function theme(dark) {
+        document.documentElement.classList.toggle('dark', dark);
+        $('theme').textContent = dark ? '☀ Light' : '☾ Dark';
+      }
+      theme(
+        localStorage.theme
+          ? localStorage.theme === 'dark'
+          : matchMedia('(prefers-color-scheme: dark)').matches,
+      );
+      $('theme').onclick = () => {
+        const dark = !document.documentElement.classList.contains('dark');
+        localStorage.theme = dark ? 'dark' : 'light';
+        theme(dark);
+      };
+      function side(open) {
+        $('side').hidden = !open;
+        $('shade').hidden = !open || !mobile.matches;
+      }
+      mobile.onchange = () => side(!mobile.matches);
+      side(!mobile.matches);
+      $('browse').onclick = () => side($('side').hidden);
+      $('close').onclick = $('shade').onclick = () => side(false);
+      document
+        .querySelectorAll('[data-close]')
+        .forEach((b) => (b.onclick = () => b.closest('dialog').close()));
+      function error(e) {
+        $($('app').hidden ? 'authError' : 'notice').textContent = e.message;
       }
       async function api(op, data = {}) {
         const r = await fetch('/api', {
@@ -240,147 +474,299 @@ export const page = String.raw`<!doctype html>
           body: JSON.stringify({ op, ...data }),
         });
         if (r.status === 403) {
-          signed(false);
+          document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+          $('app').hidden = true;
+          $('login').hidden = false;
           throw Error(op === 'login' ? 'Incorrect password' : 'Sign in to continue');
         }
         const j = await r.json();
         if (!r.ok) throw Error(j.error);
         return j;
       }
-      function error(e) {
-        el('notice').textContent = e.message;
+      function node(tag, text, cls) {
+        const n = document.createElement(tag);
+        n.textContent = text;
+        if (cls) n.className = cls;
+        return n;
+      }
+      function projectName(f) {
+        return projects.find((p) => p.folder === f)?.name || f;
       }
       function render() {
-        const nav = el('items');
+        const nav = $('items'),
+          scroll = nav.scrollTop;
         nav.replaceChildren();
-        for (const x of items.filter((x) =>
-          (x.title + ' ' + x.folder + ' ' + x.agent)
-            .toLowerCase()
-            .includes(el('search').value.toLowerCase()),
-        )) {
-          const b = document.createElement('button'),
-            s = document.createElement('small');
-          b.textContent = x.title;
-          s.textContent = x.agent + ' · ' + x.folder;
-          b.append(s);
-          b.setAttribute('aria-current', String(x.id === id));
-          b.onclick = () => select(x);
-          nav.append(b);
+        for (const p of projects) {
+          const rows = items.filter((x) => x.folder === p.folder);
+          if ($('search').value && !rows.length) continue;
+          const d = node('details', ''),
+            s = node('summary', p.name + '  ·  ' + rows.length);
+          s.title = p.folder;
+          d.append(s);
+          d.open = !collapsed.has(p.folder) || !!$('search').value;
+          d.ontoggle = () => {
+            if (d.isConnected && !$('search').value)
+              d.open ? collapsed.delete(p.folder) : collapsed.add(p.folder);
+          };
+          const add = node('button', '＋ New here', 'muted');
+          add.onclick = () => setup(p.folder);
+          d.append(add);
+          for (const x of rows) {
+            const b = node('button', '', x.id === current?.id ? 'active' : '');
+            b.append(
+              node('div', (x.unread ? '●  ' : '') + x.title, 'clip'),
+              node('small', x.agent + ' · ' + new Date(x.updated).toLocaleDateString()),
+            );
+            b.title = x.title;
+            b.onclick = () => select(x);
+            d.append(b);
+          }
+          nav.append(d);
         }
-        if (!nav.children.length) nav.textContent = 'No sessions found.';
+        nav.scrollTop = scroll;
       }
-      async function list() {
-        const j = await api('list');
-        signed(true);
+      async function list(scan = false) {
+        const seq = ++query,
+          j = await api('list', { q: $('search').value, scan: scan ? 'yes' : 'no' });
+        if (seq !== query) return;
+        projects = j.projects;
         items = j.items;
-        if (!el('folder').value) el('folder').value = j.folder;
+        folder ||= projects[0]?.folder || j.folder;
+        if (!projects.some((p) => p.folder === folder))
+          projects.push({ folder, name: folder.split('/').pop() || folder });
+        current = items.find((x) => x.id === current?.id) || current;
         render();
+        labels();
       }
-      function select(x) {
-        id = x?.id || '';
-        version++;
-        el('send').disabled = false;
-        el('notice').textContent = '';
-        el('mode').value = x?.agent === 'shell' ? 'advanced' : 'simple';
-        if (x) {
-          el('folder').value = x.folder;
-          if (x.agent !== 'shell') el('agent').value = x.agent;
+      function labels() {
+        $('title').textContent = current?.title || projectName(folder);
+        $('context').textContent = projectName(folder);
+        $('target').textContent = (agent === 'shell' ? 'Advanced · Shell' : agent) + '  ⌄';
+        $('prompt').placeholder = fork
+          ? 'Message for the new branch…'
+          : agent === 'shell'
+            ? 'Enter a shell command…'
+            : 'Message your agent…';
+        $('status').textContent = fork
+          ? 'Fork on send'
+          : sending
+            ? 'Sending…'
+            : busy && agent !== 'shell'
+              ? 'Working…'
+              : '';
+        $('stop').hidden = !busy;
+        $('send').disabled = sending || (!fork && busy && agent !== 'shell');
+      }
+      function setup(f) {
+        $('projects').replaceChildren(...projects.map((p) => new Option(p.name, p.folder)));
+        $('projects').value = f;
+        $('mode').value = 'simple';
+        $('agent').value = agent === 'shell' ? 'pi' : agent;
+        $('mode').onchange();
+        $('setup').showModal();
+      }
+      $('mode').onchange = () => {
+        $('warning').hidden = $('mode').value === 'simple';
+        $('agentLabel').hidden = !$('warning').hidden;
+      };
+      $('newTop').onclick = $('newChat').onclick = $('choose').onclick = () => setup(folder);
+      $('start').onclick = () => {
+        folder = $('projects').value;
+        agent = $('mode').value === 'advanced' ? 'shell' : $('agent').value;
+        $('setup').close();
+        select(null);
+        input.focus();
+      };
+      function edit(existing) {
+        $('name').value = existing ? projectName(folder) : '';
+        $('folder').value = existing ? folder : '';
+        $('projectError').textContent = '';
+        $('project').showModal();
+      }
+      $('add').onclick = $('another').onclick = () => edit(false);
+      $('rename').onclick = () => edit(true);
+      $('projectForm').onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const j = await api('project', { name: $('name').value, folder: $('folder').value });
+          $('project').close();
+          $('setup').close();
+          $('details').close();
+          await list();
+          setup(j.folder);
+        } catch (e) {
+          $('projectError').textContent = e.message;
         }
-        for (const k of ['mode', 'agent', 'folder']) el(k).disabled = !!id;
-        el('side').hidden = mobile();
-        el('output').textContent = '';
-        el('stop').hidden = true;
+      };
+      function details() {
+        const x = current;
+        $('meta').textContent =
+          projectName(folder) +
+          '\n' +
+          folder +
+          (x
+            ? '\n\nHarness  ' +
+              x.agent +
+              '\nModel  ' +
+              (x.model || 'Unavailable') +
+              '\nReported cost  ' +
+              (x.cost == null ? 'Unavailable' : '$' + x.cost.toFixed(5)) +
+              '\nCreated  ' +
+              date(x.created) +
+              '\nUpdated  ' +
+              date(x.updated) +
+              '\nLast seen  ' +
+              date(x.last_seen)
+            : '');
+        $('unread').hidden = !x;
+        $('fork').hidden = !x || agent === 'shell';
+        $('fork').textContent = x?.id.startsWith('pi-') ? 'Fork Pi' : 'Copy context';
+        $('details').showModal();
+      }
+      $('info').onclick = details;
+      $('target').onclick = () => (current ? details() : setup(folder));
+      $('fork').onclick = () => {
+        fork = !fork;
+        $('details').close();
+        labels();
+        input.focus();
+      };
+      $('unread').onclick = async () => {
+        try {
+          await api('unread', { id: current.id });
+          $('details').close();
+          select(null);
+          await list();
+        } catch (e) {
+          error(e);
+        }
+      };
+      function resize() {
+        input.style.height = 'auto';
+        input.style.height = input.scrollHeight + 'px';
+      }
+      input.oninput = resize;
+      function select(x) {
+        drafts.set(current?.id || '', input.value);
+        revision++;
+        current = x;
+        fork = busy = false;
+        previous = '';
+        $('notice').textContent = '';
+        $('messages').replaceChildren();
+        $('empty').hidden = !!x;
+        if (x) {
+          folder = x.folder;
+          agent = x.agent;
+          x.unread = 0;
+          localStorage.last = x.id;
+        } else delete localStorage.last;
+        input.value = drafts.get(x?.id || '') || '';
+        resize();
+        $('bar').classList.remove('away');
+        if (mobile.matches) side(false);
+        labels();
         render();
-        mode();
         read().catch(error);
       }
-      function mode() {
-        const shell = el('mode').value === 'advanced';
-        el('agent').hidden = shell;
-        el('output').className = shell ? 'shell' : '';
-        el('status').textContent = shell
-          ? 'Full shell access as your local account.'
-          : 'Simple sends messages through YYLO. Agents can use local tools.';
-        el('prompt').placeholder = shell ? 'Enter a shell command' : 'Message your agent…';
-        el('fork').hidden = !id || shell;
-        el('fork').textContent = id.startsWith('pi-') ? 'Fork Pi' : 'Copy context';
-        if (!id)
-          el('output').textContent = shell
-            ? 'Your first command opens a persistent shell.'
-            : 'Choose a folder and an agent, or open a previous session.';
-      }
       async function read() {
-        if (!id || el('app').hidden) return;
-        const v = version,
-          j = await api('read', { id });
-        if (v !== version) return;
-        const out = el('output'),
-          bottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 40 || !out.textContent;
-        if (out.textContent !== j.history) {
-          out.textContent = j.history;
-          if (bottom) out.scrollTop = out.scrollHeight;
-        }
-        el('stop').hidden = !j.busy;
-        el('send').disabled = busy || (j.busy && el('mode').value === 'simple');
+        if (!current || document.hidden || $('app').hidden) return;
+        const v = revision,
+          near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 85;
+        const j = await api('read', { id: current.id, version:previous, seen: near || !previous ? 'yes' : 'no' });
+        if (v !== revision) return;
+        busy = j.busy;
+        labels();
+        if (j.offline) $('status').textContent = 'Saved history · window closed';
+        if (!j.turns) return;
+        const follow = !previous || near;
+        previous = j.version;
+        $('messages').replaceChildren(
+          ...j.turns.map((t) => {
+            const s = node('section', '', t.role);
+            if (t.role !== 'user') s.append(node('small', t.role === 'assistant' ? agent : t.role));
+            s.append(document.createTextNode(t.text));
+            return s;
+          }),
+        );
+        if (follow) {feed.scrollTop = feed.scrollHeight;lastScroll=feed.scrollTop}
       }
-      async function send(fork) {
-        if (busy) return;
-        busy = true;
-        el('send').disabled = true;
-        el('notice').textContent = '';
+      feed.onscroll = () => {
+        const y = feed.scrollTop;
+        if (y < 20 || y < lastScroll) $('bar').classList.remove('away');
+        else if (y > lastScroll + 2) $('bar').classList.add('away');
+        lastScroll = y;
+      };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !mobile.matches) {
+          e.preventDefault();
+          $('compose').requestSubmit();
+        }
+      };
+      $('compose').onsubmit = async (e) => {
+        e.preventDefault();
+        if (sending || $('send').disabled || !input.value.trim()) return;
+        const v = revision,
+          prompt = input.value;
+        sending = true;
+        labels();
+        $('notice').textContent = '';
         try {
           const j = await api('send', {
-            id,
-            mode: el('mode').value,
-            folder: el('folder').value,
-            agent: el('agent').value,
-            prompt: el('prompt').value,
-            fork,
+            id: current?.id || '',
+            folder,
+            agent,
+            mode: agent === 'shell' ? 'advanced' : 'simple',
+            prompt,
+            fork: fork ? 'yes' : 'no',
           });
-          el('prompt').value = '';
+          $('search').value = '';
           await list();
-          select(items.find((x) => x.id === j.id));
+          if (v === revision) {
+            if (input.value === prompt) input.value = '';
+            select(items.find((x) => x.id === j.id));
+            input.focus();
+          }
+        } catch (e) {
+          error(e);
         } finally {
-          busy = false;
-          el('send').disabled = false;
+          sending = false;
+          labels();
         }
-      }
-      el('login').onsubmit = (e) => {
-        e.preventDefault();
-        api('login', { password: el('password').value })
-          .then(() => {
-            el('password').value = '';
-            return list();
-          })
-          .then(() => select())
-          .catch(error);
       };
-      el('logout').onclick = () =>
+      $('stop').onclick = () => api('stop', { id: current.id }).catch(error);
+      let timer;
+      $('search').oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => list().catch(error), 180);
+      };
+      $('sync').onclick = () => list(true).catch(error);
+      $('logout').onclick = () =>
         api('logout')
           .then(() => location.reload())
           .catch(error);
-      el('browse').onclick = () => {
-        el('side').hidden = !el('side').hidden;
-        if (!el('side').hidden) list().catch(error);
+      async function boot() {
+        await list(true);
+        $('login').hidden = true;
+        $('app').hidden = false;
+        select(items.find((x) => x.id === localStorage.last) || null);
+      }
+      $('login').onsubmit = (e) => {
+        e.preventDefault();
+        api('login', { password: $('password').value })
+          .then(() => {
+            $('password').value = '';
+            return boot();
+          })
+          .catch(error);
       };
-      el('search').oninput = render;
-      el('newChat').onclick = () => {
-        el('prompt').value = '';
-        select();
-        el('send').disabled = false;
-      };
-      el('mode').onchange = mode;
-      el('send').onclick = () => send('no').catch(error);
-      el('fork').onclick = () => send('yes').catch(error);
-      el('stop').onclick = () => api('stop', { id }).catch(error);
-      list()
-        .then(() => select())
-        .catch((e) => {
-          if (e.message !== 'Sign in to continue') error(e);
-        });
+      boot().catch((e) => {
+        if (e.message !== 'Sign in to continue') error(e);
+      });
+      setInterval(() => read().catch(error), 1600);
       setInterval(() => {
-        if (!document.hidden && !id.startsWith('pi-')) read().catch(error);
-      }, 1800);
+        if (!document.hidden && !$('app').hidden && !$('side').hidden) list().catch(error);
+      }, 6000);
     </script>
   </body>
 </html>

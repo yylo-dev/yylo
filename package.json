@@ -46,6 +46,7 @@
     "scripts/test-performance/task-workspace-duration-weights.v1.json",
     "README.md",
     "docs/controller-generation-upgrades.md",
+    "docs/web.md",
     "CHANGELOG.md",
     "assets/yylo-logo-square-neon-green.png"
   ],
