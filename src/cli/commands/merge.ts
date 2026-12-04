@@ -65,7 +65,7 @@ export function configureMergeCommand(
   invoke: MergeInvoker = invokeMerge,
 ): void {
   const merge = addMachineOutputOptions(program.command('merge')
-    .description('Land one task with native Git and atomically project lifecycle truth to Ledger'));
+    .description('Land one task with native Git and atomically project lifecycle truth to Ledger, or inspect delivered worktrees'));
 
   merge.command('status')
     .description('Read-only status for independently landable tasks')
@@ -88,7 +88,22 @@ export function configureMergeCommand(
     });
 
   merge.command('cleanup')
-    .description('Preview eligible delivered worktrees; --apply explicitly removes them')
+    .usage('(<task-id> | --all) [--dry-run | --apply]')
+    .description('Choose one task or --all. Preview by default. Apply rechecks delivery and ownership per task.')
+    .addHelpText('after', `
+Examples
+  yy merge cleanup TASK_ID --dry-run
+  yy merge cleanup --all --dry-run
+  yy merge cleanup TASK_ID --apply
+  yy merge cleanup --all --apply
+
+Use --apply only with cleanup authority for the selected scope. Review skips,
+unmatched paths and estimated reclaimable bytes. Bulk results can be partial.
+Automatic removal uses cleanup.after_merge (default false).
+Initialized submodules are skipped by default. Set cleanup.submodules.policy
+to preserve_then_remove to archive supported clean private modules under
+the common Git directory. Keep the reported archive and restore.json.
+Never force removal of skipped worktrees.`)
     .argument('[task-id]', 'Merged task to inspect')
     .option('--all', 'Reconcile registered task and candidate worktrees')
     .option('--dry-run', 'Preview only (default)')

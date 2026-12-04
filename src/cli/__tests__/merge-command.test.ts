@@ -34,6 +34,18 @@ describe('native Git merge CLI', () => {
       .toContain('Retry or repair');
   });
 
+  it('explains exclusive cleanup scopes and safe defaults in help', async () => {
+    let output = '';
+    const program = new Command().exitOverride().configureOutput({ writeOut: s => { output += s; } });
+    configureMergeCommand(program);
+    await expect(program.parseAsync(['node', 'yy', 'merge', 'cleanup', '--help']))
+      .rejects.toMatchObject({ code: 'commander.helpDisplayed' });
+    for (const phrase of ['<task-id> | --all', 'Preview by default', '--all --apply',
+      'cleanup.submodules.policy', 'preserve_then_remove', 'restore.json']) {
+      expect(output).toContain(phrase);
+    }
+  });
+
   it('routes observation separately from mutations', () => {
     expect(mergeControlOperation('status')).toBe('kanban');
     expect(mergeControlOperation('land')).toBe('orchestration');
