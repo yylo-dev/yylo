@@ -15,6 +15,7 @@ describe('subagent-models', () => {
       gemini: ':pro',
       cursor: 'auto',
       pi: ':gpt',
+      antigravity: 'auto',
     });
 
     expect(getDefaultModelForSubagent('pi')).toBe(':gpt');

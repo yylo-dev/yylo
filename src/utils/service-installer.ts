@@ -16,6 +16,8 @@ export class ServiceInstaller {
     'claude.py',
     'gemini.py',
     'pi.py',
+    'antigravity.py',
+    'antigravity-acp.mjs',
     'environment_boundary.py',
   ];
   private static readonly SERVICES_DIR = path.join(homedir(), '.yylo', 'services');

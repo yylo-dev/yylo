@@ -42,7 +42,7 @@ export async function assertExternalGenerationPlan(file: string): Promise<void> 
   }
 }
 
-const AGENT_COMMANDS = ['pi', 'claude', 'cursor', 'codex', 'gemini', 'start', 'continue', 'contiue', 'cn', 'cc', 'clone', 'loop'];
+const AGENT_COMMANDS = ['pi', 'claude', 'cursor', 'codex', 'gemini', 'antigravity', 'start', 'continue', 'contiue', 'cn', 'cc', 'clone', 'loop'];
 
 /** Use the registered CLI option grammar, not a scan through prompt/file values. */
 export function generationInvocationContext(program: Command, argv: string[], cwd: string): { cwd: string; version: boolean; commandArgs: string[]; quiet?: boolean } {

@@ -67,7 +67,7 @@ function parseContinueSettingsSnapshot(raw: string): ContinueSettingsSnapshot | 
   if (!parsed) return null;
 
   const subagent = parsed.subagent;
-  const validSubagents: SubagentType[] = ['claude', 'cursor', 'codex', 'gemini', 'pi'];
+  const validSubagents: SubagentType[] = ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'];
   if (typeof subagent !== 'string' || !validSubagents.includes(subagent as SubagentType)) {
     return null;
   }

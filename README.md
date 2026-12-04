@@ -6,7 +6,7 @@
 YYLO is a command-line orchestrator for coding agents, repeatable workflows, and receipt-backed repository changes. It is for developers who want a quick agent loop and for project operators who need typed task, validation, merge, and release-readiness boundaries.
 
 - npm package: [`@yylo/cli`](https://www.npmjs.com/package/%40yylo%2Fcli)
-- Commands: `yylo` and `yy` (equivalent); `ypl` is `yy pi --live`
+- Use `yylo` or `yy`. Start Pi with `ypl`, use Pi with Antigravity through `ygl`, or pipe Antigravity answers with `ygg`.
 - Source: [yylo-dev/yylo](https://github.com/yylo-dev/yylo)
 
 YYLO orchestrates work. [YYLO Ledger](https://github.com/yylo-dev/yylo-ledger) is the independent Git-native Record/task store, and [YYLO Benchmark](https://github.com/yylo-dev/yylo-benchmark) is the independent evaluation/evidence package. `yy ledger` and `yy benchmark` delegate to those separately installed CLIs; they are not bundled alternate implementations.
@@ -163,6 +163,25 @@ ypl 'Inspect the current task'
 ```
 
 `ypl` expands to `yy pi --live`. Live mode requires an interactive terminal and enabled Pi extensions.
+
+### Antigravity with Pi or stdout
+
+Install the [Antigravity agent CLI](https://antigravity.google/docs/ide/extensions/acp) and sign in with `agy acp --login`. Check `agy acp --help`. If `agy` opens the editor, set `YYLO_ANTIGRAVITY_BIN` to the agent executable and run login with that executable. YYLO checks this override first, then `PI_AGY_BIN`, then `agy` on PATH. Supply the executable path without arguments.
+
+For interactive work, install the Pi coding agent so `pi` is on PATH and start **`ygl`**. This launch loads only the bundled extension and disables Pi tools, skills and prompt templates to keep agent execution in Antigravity. Your normal Pi configuration stays unchanged. Pi displays the conversation and permission prompts. Antigravity runs the tools and maintains the agent session over ACP. Reopening a saved Pi conversation uses its associated ACP session ID. Keep that session available in Antigravity.
+
+```bash
+ygl
+yy antigravity --pi-ui 'Walk me through this project'
+ygg 'Summarize the test suite' > summary.txt
+printf '%s\n' 'Explain the build' | yylo antigravity
+yy -s antigravity -p 'Review the current changes'
+yy antigravity --help
+```
+
+`ygg` expands to `yy antigravity`. The direct command writes answer text to stdout and keeps ACP protocol messages out of the pipe. Unattended runs decline permission requests. Use `ygl` when a tool needs one-time approval. Antigravity’s own permissions still apply.
+
+Use `-w` for the working directory, `-m` for an Antigravity model ID and `-f` for a prompt file. Save the ACP session ID with `--session-file id.txt` and reopen it with `-r "$(cat id.txt)"`. In Pi mode, `ygl --continue` opens the latest Pi conversation in that directory. Use `yy -s antigravity` for the standard YYLO execution options.
 
 ### Controlled iterations
 

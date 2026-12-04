@@ -208,7 +208,7 @@ export function configureStartCommand(program: Command): void {
   program
     .command('start')
     .description('Start execution using .juno_task/init.md as prompt')
-    .option('-s, --subagent <name>', 'Subagent to use (claude, cursor, codex, gemini)')
+    .option('-s, --subagent <name>', 'Subagent to use (claude, cursor, codex, gemini, pi, antigravity)')
     .option('-b, --backend <type>', 'Backend type (default: shell)')
     .option('-i, --max-iterations <number>', 'Maximum number of iterations', parseInt)
     .option('-m, --model <name>', 'Model to use for execution')

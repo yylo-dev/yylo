@@ -25,7 +25,7 @@ export const CONTINUITY_INACTIVE_SCOPE_LIMIT = 128;
 const CONTINUITY_SCOPE_TTL_MS = CONTINUITY_SCOPE_TTL_DAYS * 24 * 60 * 60 * 1_000;
 
 const CONTINUE_SCOPE_FULL_HASH_PATTERN = /^SCOPE_[A-F0-9]{16}$/;
-const VALID_SUBAGENTS = new Set(['claude', 'cursor', 'codex', 'gemini', 'pi']);
+const VALID_SUBAGENTS = new Set(['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity']);
 const SETTINGS_KEYS = new Set([
   'version',
   'subagent',

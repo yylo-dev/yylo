@@ -1137,7 +1137,7 @@ export function configureInitCommand(program: Command): void {
       '[description]',
       'Task description for inline mode (optional - triggers inline mode if provided)',
     )
-    .option('-s, --subagent <name>', 'AI subagent to use (claude, codex, gemini, cursor, pi)')
+    .option('-s, --subagent <name>', 'AI subagent to use (claude, codex, gemini, cursor, pi, antigravity)')
     .option('-g, --git-repo <url>', 'Git repository URL')
     .option('-d, --directory <path>', 'Target directory (default: current directory)')
     .option('--mode <mode>', 'Workspace mode: simple or advanced (interactive choice; headless default: advanced)')
@@ -1297,7 +1297,7 @@ Examples:
 
 Arguments & Options:
   [description]              Task description (optional - triggers inline mode)
-  -s, --subagent <name>      AI subagent: claude, codex, gemini, cursor, pi (default: claude)
+  -s, --subagent <name>      AI subagent: claude, codex, gemini, cursor, pi, antigravity (default: claude)
   -g, --git-repo <url>       Git repository URL
   -d, --directory <path>     Target directory (default: current directory)
   -f, --force                Force overwrite existing files

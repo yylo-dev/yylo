@@ -38,6 +38,7 @@ try {
     return checks && JSON.stringify(checks.commands) === JSON.stringify(binNames)
       && JSON.stringify(Object.keys(checks.roles).sort()) === JSON.stringify(binNames)
       && checks.mapping === 'passed' && checks.yy_admission === 'passed' && checks.yylo_admission === 'passed'
+      && checks.antigravity_launchers === 'admitted-and-refused-before-provider'
       && checks.ypl_admission === 'passed' && checks.ypl_unsafe_generation === 'refused-before-provider'
       && (row.profile !== 'source-controller' || checks.source_selector === 'passed');
   };

@@ -683,6 +683,7 @@ export class ShellBackend implements Backend {
       codex_subagent: 'codex',
       gemini_subagent: 'gemini',
       pi_subagent: 'pi',
+      antigravity_subagent: 'antigravity',
     };
 
     return toolMapping[toolName] || toolName.replace('_subagent', '');
@@ -826,7 +827,7 @@ export class ShellBackend implements Backend {
       // Capture file for structured subagent responses (claude.py, pi.py, codex.py support)
       let captureDir: string | null = null;
       let capturePath: string | null = null;
-      if (subagentType === 'claude' || subagentType === 'pi' || subagentType === 'codex') {
+      if (subagentType === 'claude' || subagentType === 'pi' || subagentType === 'antigravity' || subagentType === 'codex') {
         try {
           captureDir = await fs.mkdtemp(path.join(os.tmpdir(), 'juno-shell-'));
           capturePath = path.join(captureDir, `subagent_${toolId}.json`);
@@ -1422,9 +1423,10 @@ export class ShellBackend implements Backend {
       }
     }
 
-    // For Pi subagent: extract structured result from capture file or last JSON event
-    if (subagentType === 'pi') {
-      const piEvent = result.subAgentResponse ?? this.extractLastJsonEvent(result.output);
+    // Both services capture structured results. Only Pi emits protocol events on stdout.
+    if (subagentType === 'pi' || subagentType === 'antigravity') {
+      const piEvent = result.subAgentResponse ??
+        (subagentType === 'pi' ? this.extractLastJsonEvent(result.output) : undefined);
       if (piEvent) {
         const piNestedEvent =
           typeof piEvent.sub_agent_response === 'object' && piEvent.sub_agent_response

@@ -2210,3 +2210,44 @@ if capture_path:
     }
   });
 });
+
+it('routes an Antigravity shell request through ACP and captures the exact reply and session', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yylo-acp-'));
+  tempRoots.push(root);
+  const bin = path.join(root, 'agy');
+  await fs.writeFile(bin, `#!/usr/bin/env python3
+import json, sys
+assert sys.argv[1:] == ['acp']
+for line in sys.stdin:
+    req = json.loads(line)
+    params = req['params']
+    if req['method'] == 'initialize':
+        result = {'protocolVersion': 1, 'agentCapabilities': {'sessionCapabilities': {'resume': {}}}}
+    elif req['method'] == 'session/resume':
+        assert params['sessionId'] == 'existing'
+        result = {}
+    elif req['method'] == 'session/prompt':
+        update = {'sessionUpdate': 'agent_message_chunk', 'content': params['prompt'][0]}
+        print(json.dumps({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'existing', 'update': update}}))
+        result = {'stopReason': 'end_turn'}
+    else:
+        raise RuntimeError(req['method'])
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
+`, { mode: 0o755 });
+  const backend = new ShellBackend();
+  backend.configure({
+    workingDirectory: root,
+    servicesPath: path.resolve('src/templates/services'),
+    environment: { YYLO_ANTIGRAVITY_BIN: bin },
+  });
+  await backend.initialize();
+  const instruction = 'preserve $(literal)\n雪  ';
+  const response = await backend.execute({
+    toolName: 'antigravity_subagent',
+    arguments: { instruction, project_path: root, resume: 'existing', model: 'auto' },
+    timeout: 10000, priority: 'normal', metadata: { sessionId: 'test', iterationNumber: 1 },
+  });
+  expect(JSON.parse(response.content)).toMatchObject({
+    result: instruction, session_id: 'existing', is_error: false,
+  });
+});

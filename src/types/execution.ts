@@ -16,7 +16,7 @@
 /**
  * Supported subagent types for tool mapping
  */
-export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi';
+export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi' | 'antigravity';
 
 /**
  * Extended subagent aliases for flexible naming
@@ -868,7 +868,7 @@ export { isExecutionError } from '../core/errors.js';
  * Type guard for subagent types
  */
 export function isSubagentType(value: string): value is SubagentType {
-  return ['claude', 'cursor', 'codex', 'gemini', 'pi'].includes(value);
+  return ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(value);
 }
 
 /**
@@ -1005,6 +1005,7 @@ export const SUBAGENT_TOOL_MAPPING: Record<SubagentType, string> = {
   codex: 'codex_subagent',
   gemini: 'gemini_subagent',
   pi: 'pi_subagent',
+  antigravity: 'antigravity_subagent',
 } as const;
 
 /**

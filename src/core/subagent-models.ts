@@ -6,6 +6,7 @@ export const SUBAGENT_DEFAULT_MODELS: Readonly<Record<SubagentType, string>> = {
   gemini: ':pro',
   cursor: 'auto',
   pi: ':gpt',
+  antigravity: 'auto',
 };
 
 /**

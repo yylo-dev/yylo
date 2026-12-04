@@ -3,7 +3,7 @@
  */
 
 // Subagent types
-export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi';
+export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi' | 'antigravity';
 
 // Backend types for execution
 export type BackendType = 'shell';

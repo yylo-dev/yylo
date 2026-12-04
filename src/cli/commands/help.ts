@@ -96,6 +96,11 @@ const QUICK_REFERENCE: QuickReference[] = [
         usage: 'yylo codex "task description"',
       },
       {
+        name: 'antigravity',
+        description: 'Stream Antigravity ACP answers (ygg) or use Pi as the UI (ygl)',
+        usage: 'yylo antigravity [--pi-ui] "task description"',
+      },
+      {
         name: 'gemini',
         description: 'Execute with Gemini subagent',
         usage: 'yylo gemini "task description"',

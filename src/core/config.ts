@@ -63,7 +63,7 @@ export const ENV_VAR_MAPPING = {
 /**
  * Zod schema for validating subagent types
  */
-const SubagentTypeSchema = z.enum(['claude', 'cursor', 'codex', 'gemini', 'pi']);
+const SubagentTypeSchema = z.enum(['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity']);
 
 /**
  * Zod schema for validating model shortcuts.
@@ -85,6 +85,7 @@ const ModelShortcutsSchema = z
     codex: ModelShortcutMapSchema.optional(),
     gemini: ModelShortcutMapSchema.optional(),
     pi: ModelShortcutMapSchema.optional(),
+    antigravity: ModelShortcutMapSchema.optional(),
   })
   .strict();
 
