@@ -172,14 +172,14 @@ For interactive work, install the Pi coding agent so `pi` is on PATH and start *
 
 ```bash
 ygl
-yy antigravity --pi-ui 'Walk me through this project'
+yylo antigravity --pi-ui 'Walk me through this project'
 ygg 'Summarize the test suite' > summary.txt
 printf '%s\n' 'Explain the build' | yylo antigravity
 yy -s antigravity -p 'Review the current changes'
-yy antigravity --help
+yylo antigravity --help
 ```
 
-`ygg` expands to `yy antigravity`. The direct command writes answer text to stdout and keeps ACP protocol messages out of the pipe. Unattended runs decline permission requests. Use `ygl` when a tool needs one-time approval. Antigravity’s own permissions still apply.
+`ygg` expands to `yylo antigravity`. You can substitute `yy` for `yylo` in every example above. The direct command writes answer text to stdout and keeps ACP protocol messages out of the pipe. Unattended runs decline permission requests. Use `ygl` when a tool needs one-time approval. Antigravity’s own permissions still apply.
 
 Use `-w` for the working directory, `-m` for an Antigravity model ID and `-f` for a prompt file. Save the ACP session ID with `--session-file id.txt` and reopen it with `-r "$(cat id.txt)"`. In Pi mode, `ygl --continue` opens the latest Pi conversation in that directory. Use `yy -s antigravity` for the standard YYLO execution options.
 
