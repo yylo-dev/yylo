@@ -592,7 +592,7 @@ MIT.
 ### Optional post-merge worktree cleanup
 
 Preview one delivered task with `yy merge cleanup TASK_ID --dry-run`.
-Check `yy merge cleanup --help` before using newer options. When the CLI and
+Check the cleanup command’s built-in help before using newer options. When the CLI and
 controller scripts support bulk cleanup, `yy merge cleanup --all --dry-run`
 groups registered task and candidate worktrees by task. Choose exactly one
 scope. Preview is the default. Review skips, unmatched paths and estimated
