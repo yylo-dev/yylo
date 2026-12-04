@@ -234,13 +234,13 @@ def cleanup_worktree(repository: Path, path: Path, target: str,
     if ref_sha(path, "HEAD") != head or not is_ancestor(repository, head, ref_sha(repository, target)):
         return skip("identity_changed_before_removal")
     if modules:
-        return preserve_and_remove(repository, path, storage, modules, row, head, target)
+        return preserve_and_remove(repository, path, storage, modules, row, head, target, ignored)
     removed = git_result(repository, "worktree", "remove", str(path))
     return {**row, "status": "removed" if removed.returncode == 0 else "failed",
             "reason": None if removed.returncode == 0 else "git_worktree_remove_refused"}
 
 
-def preserve_and_remove(repository, path, storage, modules, row, head, target):
+def preserve_and_remove(repository, path, storage, modules, row, head, target, ignored):
     # Rename on one filesystem. Keep both the original checkout and the entire
     # private object database (including reflogs and unreachable local commits).
     common = Path(git(repository, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -273,6 +273,10 @@ def preserve_and_remove(repository, path, storage, modules, row, head, target):
             git(repository, *args, "fsck", "--full", "--no-dangling")
         if ref_sha(path, "HEAD") != head or not is_ancestor(repository, head, ref_sha(repository, target)):
             raise DeliveryError("target or worktree changed")
+        if (any(any(child.iterdir()) for child in placeholders)
+                or git(path, "ls-files", "--others", "--ignored", "--exclude-standard",
+                       "--directory", "-z") != ignored):
+            raise DeliveryError("worktree contents changed during preservation")
         git(repository, "worktree", "remove", str(path))
         return {**row, "status": "removed"}
     except (OSError, DeliveryError) as exc:
@@ -303,6 +307,8 @@ def cleanup_all(controller, *, apply=False):
         candidates = controller / ".juno_task/runtime/native-merge"
         if path.is_relative_to(candidates) and path.name == "candidate":
             task = path.relative_to(candidates).parts[0]
+        if not task and TASK_RE.fullmatch(path.name) and path == task_runtime.worktree_path(config, path.name):
+            task = path.name
         if TASK_RE.fullmatch(task):
             tasks.setdefault(task, []).append(str(path))
         else:

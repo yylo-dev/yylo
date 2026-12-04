@@ -324,7 +324,11 @@ class NativeDeliveryTests(unittest.TestCase):
         report = runtime.cleanup_all(self.f.controller)
         self.assertEqual(report["tasks"][0]["status"], "skipped")
         child = tree / "backend"
-        command(child, "branch", "private")
+        command(child, "config", "user.name", "Fixture")
+        command(child, "config", "user.email", "fixture@invalid")
+        command(child, "checkout", "-b", "private")
+        private = commit(child, "local only", "private.txt", "local")
+        command(child, "checkout", "--detach", self.f.base)
         (child / "extra").write_text("keep")
         def clean(apply):
             return runtime.cleanup_worktree(repo, tree, "refs/heads/target", [], apply, True)
@@ -339,7 +343,7 @@ class NativeDeliveryTests(unittest.TestCase):
         archive = Path(result["archive"])
         self.assertEqual(command(repo, "--git-dir", str(archive / "modules/backend"),
                                  "--work-tree", str(archive / "checkout/backend"),
-                                 "rev-parse", "private"), self.f.base)
+                                 "rev-parse", "private"), private)
 
     def test_cleanup_malformed_receipt_does_not_fail_completed_delivery(self):
         source, _ = self.cleanup_source()
