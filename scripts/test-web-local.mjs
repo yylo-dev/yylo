@@ -1,4 +1,5 @@
 // Run after npm run build. Uses real loopback HTTP and an isolated tmux server.
+import { renameSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -30,7 +31,7 @@ let cookie = '';
 async function api(body, expected = 200, from = origin) {
   const r = await fetch(origin + '/api', {
     method: 'POST',
-    headers: { origin: from, cookie, 'content-type': 'application/json' },
+    headers: { connection: 'close', origin: from, cookie, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
   const raw = await r.text();
@@ -49,6 +50,8 @@ try {
   await api({ op: 'list' }, 403, 'https://example.org');
   const folder = home + '/second folder';
   mkdirSync(folder);
+  await api({ op: 'project', folder, name: 'Studio' });
+  await api({ op: 'project', folder, name: 'Studio renamed' });
   for (const cwd of [home, folder]) {
     const { id } = await api({ op: 'send', mode: 'advanced', folder: cwd, prompt: 'pwd' });
     await wait(500);
@@ -63,12 +66,36 @@ try {
     [
       { type: 'session', cwd: folder, id: 'example' },
       { message: { role: 'user', content: 'Earlier message' } },
+      {
+        message: {
+          role: 'assistant',
+          model: 'fixture-model',
+          usage: { cost: { total: 0.012 } },
+          content: [{ text: 'Saved answer' }],
+        },
+      },
     ]
       .map((x) => JSON.stringify(x))
       .join('\n'),
   );
   assert.equal((await api({ op: 'list' })).items.length, 3);
   assert.match((await api({ op: 'read', id: 'pi-example' })).history, /Earlier message/);
+  await api({ op: 'unread', id: 'pi-example' });
+  run('disable');
+  renameSync(dir + '/sample.jsonl', dir + '/sample.saved');
+  run('enable');
+  await api({ op: 'list' }, 403);
+  await api({ op: 'login', password });
+  const saved = await api({ op: 'list', q: 'Saved answer' });
+  assert.ok(saved.projects.some((p) => p.name === 'Studio renamed'));
+  assert.equal(saved.items.length, 1);
+  const item = saved.items[0];
+  assert.equal(item.model, 'fixture-model');
+  assert.equal(item.cost, 0.012);
+  assert.equal(item.unread, 1);
+  assert.ok(item.last_seen);
+  assert.match((await api({ op: 'read', id: item.id })).history, /Saved answer/);
+  assert.equal((await api({ op: 'list', q: 'Saved answer' })).items[0].unread, 0);
   const { id } = await api({
     op: 'send',
     mode: 'simple',

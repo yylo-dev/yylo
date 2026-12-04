@@ -602,27 +602,16 @@ Inspect the separate cleanup result; do not force removal to resolve a skip.
 
 ### Local browser console
 
-With tmux installed, build this checkout and run `./dist/bin/yylo.sh web enable` once per machine. The installed `yy` command needs a build that includes the `web` subcommand. Open
-http://127.0.0.1:4876 and sign in with the generated PASSWORD in
-`~/.yylo/web/.env`. Keep this file private. Restart after changing it.
-Use `./dist/bin/yylo.sh web status` to inspect the listener, `./dist/bin/yylo.sh web disable` to stop it, or `./dist/bin/yylo.sh web serve` for foreground use.
-Set YYLO_WEB_PORT consistently to use another port. Disabling leaves tmux running.
+Run `yylo web enable` with tmux and Node 22.13+ installed. Open
+[YYLO Web](http://127.0.0.1:4876) and use PASSWORD from `~/.yylo/web/.env`.
+For an unreleased checkout, run `npm run build` in `juno-code` and substitute
+`./dist/bin/yylo.sh` for `yylo`. The shorter `yy` alias accepts the same commands.
 
-Choose **New**, enter an absolute folder, and select an installed agent.
-Simple sends YYLO prompts and continues in a dedicated scope. Advanced opens
-a persistent local shell. Start a new session to change modes. Both modes are
-for the trusted machine owner. Anyone signed in can run commands with your
-account privileges. Keep the listener private. Login expires after a day or
-server restart. Local transcripts can contain sensitive output.
+Choose **Add project** to name an existing folder. Start a Simple agent chat
+or an Advanced shell. The sidebar groups searchable history by project.
+Session details show reported usage and let you mark a conversation unread.
+Only trusted users should sign in. They can run commands as your local account.
 
-Use Sessions to search titles and folders. Standard Pi JSONL history under
-`~/.pi/agent/sessions` (or PI_CODING_AGENT_DIR/sessions) supports explicit
-resume and native fork. Copy context starts another conversation with the last
-24,000 characters of a web transcript. Other providers' external histories
-are not imported. Live output uses bounded tmux scrollback and saves the last
-viewed snapshot. Inspect windows using `tmux -L yylo-web ls` and
-`tmux -L yylo-web attach -t SESSION`.
-
-On iPhone, Safari's Share → Add to Home Screen opens the standalone layout
-when a private connection to the host is available. The loopback listener
-alone is reachable only on the host. No network sharing is enabled.
+Use `yylo web status`, `yylo web disable`, or `yylo web serve` for foreground use.
+See the [web guide](docs/web.md) and `yylo web --help` for storage, phone access,
+and session recovery.

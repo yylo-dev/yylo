@@ -1,3 +1,6 @@
+import { resolveContinueScopeContext } from '../../core/continue-scope.js';
+import { getSessionContinuityFilePath } from '../../core/session-continuity-state.js';
+import { Store, type Chat, type Turn } from './web-store.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { homedir } from 'node:os';
@@ -21,25 +24,81 @@ const tm = (...args: string[]) =>
     maxBuffer: 4000000,
     timeout: 4000,
   });
-type Chat = {
-  id: string;
-  title: string;
-  folder: string;
-  agent: string;
-  pane: string;
-  history: string;
-  snapshot?: string;
-};
-const file = (id: string) => path.join(home, id + '.json');
-function chats(): Chat[] {
-  return fs
-    .readdirSync(home)
-    .filter((n) => /^[a-f0-9-]{36}\.json$/.test(n))
-    .map((n) => JSON.parse(fs.readFileSync(path.join(home, n), 'utf8')));
+let store: Store;
+// Resolve only the exact web scope. Never attribute usage by folder or timing.
+const inspected = new Set<string>();
+function usage(c: Chat) {
+  try {
+    const file = getSessionContinuityFilePath(c.folder);
+    if (!fs.existsSync(file)) return;
+    const { scopeHash } = resolveContinueScopeContext(
+      { YYLO_CONTINUE_SCOPE: 'web-' + c.id },
+      process.ppid,
+      c.folder,
+    );
+    const scope = JSON.parse(fs.readFileSync(file, 'utf8')).scopes[scopeHash];
+    if (!scope) return;
+    if (scope.settings?.model) c.model = scope.settings.model;
+    if (c.agent === 'pi') {
+      const id = 'pi-' + scope.branches[scope.active].session_id;
+      const row = piFiles().find((x) => x.id === id);
+      if (row) store.importPi(row);
+      const native = store.get(id);
+      if (native?.model) c.model = native.model;
+      if (native?.cost != null) c.cost = native.cost;
+      const last = native?.turns?.at(-1);
+      const question = native?.turns
+        ?.slice()
+        .reverse()
+        .find((t) => t.role === 'user');
+      if (last?.role === 'assistant' && question?.text === c.turns?.at(-1)?.text)
+        c.answer = last.text;
+    }
+    store.metadata(c);
+  } catch (e) {
+    console.warn('Session metadata unavailable', String(e));
+  }
 }
-function save(c: Chat) {
-  fs.writeFileSync(file(c.id) + '.tmp', JSON.stringify(c), { mode: 0o600 });
-  fs.renameSync(file(c.id) + '.tmp', file(c.id));
+function capture(c: Chat) {
+  const state = live(c);
+  if (state && state.output !== c.snapshot) {
+    c.snapshot = state.output;
+    store.save(c);
+  }
+  if (state && !state.busy && c.agent !== 'shell' && !inspected.has(c.id)) {
+    inspected.add(c.id);
+    usage(c);
+  }
+  return state;
+}
+function refresh() {
+  let ids: string[] = [];
+  try {
+    ids = tm('list-sessions', '-F', '#{session_name}').trim().split('\n');
+  } catch {
+    return;
+  }
+  for (const id of ids) {
+    const c = store.get(id);
+    if (c?.pane) capture(c);
+  }
+}
+function indexPi() {
+  for (const row of piFiles()) {
+    try {
+      store.importPi(row);
+    } catch (e) {
+      console.warn('Pi import failed', String(e));
+    }
+  }
+}
+function turns(c: Chat): Turn[] {
+  return [
+    ...(c.turns ?? (c.history ? [{ role: 'history', text: c.history }] : [])),
+    ...(c.snapshot
+      ? [{ role: c.agent === 'shell' ? 'terminal' : 'assistant', text: c.answer || c.snapshot }]
+      : []),
+  ];
 }
 function live(c: Chat) {
   try {
@@ -118,53 +177,34 @@ function piFiles() {
   }
   return rows;
 }
-function transcript(source: string) {
-  return fs
-    .readFileSync(source, 'utf8')
-    .split('\n')
-    .map((line) => {
-      try {
-        const m = JSON.parse(line).message;
-        if (!['user', 'assistant'].includes(m?.role)) return '';
-        return (
-          m.role +
-          '\n' +
-          (typeof m.content === 'string'
-            ? m.content
-            : m.content.map((v: { text?: string }) => v.text || '').join('\n'))
-        );
-      } catch {
-        return '';
-      }
-    })
-    .filter(Boolean)
-    .join('\n\n');
-}
-let nativeIndex: ReturnType<typeof piFiles> | undefined;
 function dispatch(b: Record<string, string>) {
-  const c = chats().find((x) => x.id === b.id);
-  if (b.op === 'list') nativeIndex = piFiles();
-  const old = b.id?.startsWith('pi-')
-    ? (nativeIndex ??= piFiles()).find((x) => x.id === b.id)
-    : undefined;
-  if (b.op === 'list')
-    return {
-      folder: process.cwd(),
-      items: [
-        ...chats()
-          .reverse()
-          .map(({ history, snapshot, ...x }) => x),
-        ...nativeIndex!.reverse().map(({ source, ...x }) => x),
-      ],
-    };
-  if (b.id && !c && !old) throw Error('Unknown session');
-  const state = c && live(c);
-  if (c && state && c.snapshot !== state.output) {
-    c.snapshot = state.output;
-    save(c);
+  if (b.op === 'project') {
+    const folder = fs.realpathSync(b.folder || '');
+    if (!fs.statSync(folder).isDirectory() || !b.name?.trim())
+      throw Error('Enter a project name and an existing folder');
+    store.project(folder, b.name.trim());
+    return { folder };
   }
-  const history = c ? c.history + (c.snapshot || '') : old ? transcript(old.source) : '';
-  if (b.op === 'read') return { history, busy: state?.busy || false };
+  if (b.op === 'list') {
+    if (b.scan !== 'no') indexPi();
+    return { folder: process.cwd(), ...store.list(b.q || '') };
+  }
+  const record = b.id ? store.get(b.id) : undefined;
+  if (b.id && !record) throw Error('Unknown session');
+  const old = record?.source ? record : undefined,
+    c = old ? undefined : record;
+  const state = c && capture(c);
+  const history = record ? record.history + (record.snapshot || '') : '';
+  if (b.op === 'unread' && record) {
+    store.seen(record.id, false);
+    return {};
+  }
+  if (b.op === 'read' && record) {
+    if (b.seen !== 'no') store.seen(record.id, true);
+    const status = { version: record.version, busy: !!state?.busy, offline: !!c && !state };
+    if (b.version && b.version === record.version) return status;
+    return { ...status, history, turns: turns(record) };
+  }
   if (b.op === 'stop' && c && state?.busy) {
     tm('send-keys', '-t', c.pane, 'C-c');
     return {};
@@ -233,7 +273,9 @@ function dispatch(b: Record<string, string>) {
     tm('paste-buffer', '-d', '-p', '-b', buffer, '-t', chat.pane);
     tm('send-keys', '-t', chat.pane, 'Enter');
   } else {
+    chat.turns = [...(record ? turns(record) : []), { role: 'user', text: prompt }];
     delete chat.snapshot;
+    delete chat.answer;
     chat.history = (fresh ? chat.history : history + '\n\n') + 'You\n' + prompt + '\n\n';
     tm(
       'respawn-pane',
@@ -249,7 +291,8 @@ function dispatch(b: Record<string, string>) {
       ...args,
     );
   }
-  save(chat);
+  inspected.delete(chat.id);
+  store.save(chat);
   return { id: chat.id };
 }
 export async function web(action: string) {
@@ -390,6 +433,9 @@ export async function web(action: string) {
       res.end(JSON.stringify({ error: String(e).slice(0, 400) }));
     }
   });
+  store = new Store(home);
+  refresh();
+  setInterval(refresh, 3000).unref();
   server.listen(port, host, () => {
     fs.writeFileSync(control, secret, { mode: 0o600 });
     console.log(url);
