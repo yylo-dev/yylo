@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { Store } from '../web-store.js';
 import { NativeChats } from '../web-acp.js';
 
@@ -165,6 +166,19 @@ describe('native web sessions', () => {
     );
     try {
       await once(child.stdout, 'data');
+      const shell = await fetch(origin);
+      const html = await shell.text();
+      expect(html).toContain('<script src="/native.js">');
+      const script = html.split('<script>')[1]!.split('</script>')[0]!;
+      const hash = createHash('sha256').update(script).digest('base64');
+      expect(shell.headers.get('content-security-policy')).toContain(
+        "script-src 'self' 'sha256-" + hash + "'",
+      );
+      const asset = await fetch(origin + '/native.js');
+      expect(asset.headers.get('content-type')).toContain('javascript');
+      expect(new Function((await asset.text()) + ';return typeof YYNative.connect')()).toBe(
+        'function',
+      );
       const post = (body: unknown, cookie = '', from = origin) =>
         fetch(origin + '/api', {
           method: 'POST',

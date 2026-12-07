@@ -277,6 +277,40 @@ export const page = String.raw`<!doctype html>
         inset: 0;
         z-index: 1;
       }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #older, #newer, #latest { display: block; margin: 0 auto 10px; color: var(--accent); }
+      #permissions, #modelLabel { max-width: 760px; margin: 0 auto 6px; }
+      #permissions:empty { display: none; }
+      #permissions { overflow: auto; max-height: 38vh; overflow-wrap: anywhere; }
+      #modelLabel { font-size: 13px; color: var(--muted); }
+      #nativeModel { width: auto; max-width: 65%; padding: 5px; color: var(--ink); }
+      .approval, .native.tool { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+      .approval { border-color: var(--accent); }
+      .approval button { background: var(--soft); margin: 4px; }
+      .native { margin-bottom: 14px; }
+      .native.tool { font-size: 14px; }
+      .native details { margin: 0; }
+      .native summary { padding: 3px; }
+      .native.status, .native.usage, .native.resolved, .native.permission { font-size: 13px; color: var(--muted); }
+      .native.error { border-left: 3px solid #cb6548; padding-left: 12px; }
+      .markdown { white-space: normal; }
+      .markdown > :first-child { margin-top: 0; }
+      .markdown > :last-child { margin-bottom: 0; }
+      .markdown a { color: var(--accent); }
+      .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
+      .markdown th, .markdown td { padding: 5px 10px; border: 1px solid var(--line); }
+      .markdown blockquote { margin-left: 0; padding-left: 12px; border-left: 3px solid var(--line); }
+      code, pre { font: 14px/1.55 ui-monospace, monospace; }
+      code { background: var(--rail); padding: 2px 4px; border-radius: 4px; }
+      pre { white-space: pre-wrap; overflow: auto; max-height: 42vh; background: var(--rail); padding: 12px; border-radius: 8px; }
+      pre code { padding: 0; }
+      .markdown pre { white-space: pre; }
+      .removed { border-left: 4px solid #cb6548; }
+      .added { border-left: 4px solid var(--accent); }
+      .hljs-keyword, .hljs-literal, .hljs-number { color: #8244ac; }
+      .dark .hljs-keyword, .dark .hljs-literal, .dark .hljs-number { color: #d4a1ff; }
+      .hljs-string, .hljs-title, .hljs-attr { color: var(--accent); }
+      .hljs-comment { color: var(--muted); font-style: italic; }
       @media (max-width: 720px) {
         aside {
           position: fixed;
@@ -341,10 +375,16 @@ export const page = String.raw`<!doctype html>
             <small id="context"></small>
             <h1>What are we working on?</h1>
             <button id="choose">Choose project and agent</button>
+            <p id="nativeHint" class="muted">Native agents can run tools without asking. Use a trusted project.</p>
           </div>
+          <button id="older" hidden>Earlier activity</button>
           <div id="messages" aria-label="Conversation"></div>
+          <button id="newer" hidden>Later activity</button>
         </div>
         <div id="dock">
+          <button id="latest" hidden>Jump to latest</button>
+          <div id="permissions" aria-live="polite"></div>
+          <label id="modelLabel" hidden>Next model <select id="nativeModel"></select></label>
           <div id="notice" role="status"></div>
           <form id="compose">
             <textarea
@@ -398,6 +438,7 @@ export const page = String.raw`<!doctype html>
       ><button id="another">＋ Add project</button
       ><label
         >Mode<select id="mode">
+          <option value="acp">Native · ACP</option>
           <option value="simple">Simple · YYLO</option>
           <option value="advanced">Advanced · Full shell</option>
         </select></label
@@ -410,6 +451,13 @@ export const page = String.raw`<!doctype html>
           <option>cursor</option>
         </select></label
       >
+      <div id="nativeSetup">
+        <label>Agent<select id="nativeAgent">
+          <option value="pi">Pi</option><option value="antigravity">Antigravity</option>
+        </select></label>
+        <small id="requirements"></small>
+        <p>Only use trusted projects. Agents can run tools and change files without asking. Approval prompts depend on the backend.</p>
+      </div>
       <p id="warning" hidden>Full shell access as your local account.</p>
       <button data-close>Cancel</button><button class="primary" id="start">Continue</button>
     </dialog>
@@ -417,8 +465,9 @@ export const page = String.raw`<!doctype html>
       <h2>Session details</h2>
       <p id="meta"></p>
       <button id="rename">Edit project</button><button id="unread">Mark unread</button
-      ><button id="fork">Copy context</button><button data-close>Done</button>
+      ><button id="disconnect" hidden>Close idle agent</button><button id="fork">Copy context</button><button data-close>Done</button>
     </dialog>
+    <script src="/native.js"></script>
     <script>
       const $ = (id) => document.getElementById(id),
         mobile = matchMedia('(max-width:720px)'),
@@ -429,6 +478,10 @@ export const page = String.raw`<!doctype html>
         projects = [],
         items = [],
         agent = 'pi',
+        native = true,
+        disconnect = null,
+        nativeStatus = '',
+        offline = false,
         fork = false,
         busy = false,
         sending = false,
@@ -467,13 +520,16 @@ export const page = String.raw`<!doctype html>
       function error(e) {
         $($('app').hidden ? 'authError' : 'notice').textContent = e.message;
       }
-      async function api(op, data = {}) {
+      async function api(op, data = {}, signal) {
         const r = await fetch('/api', {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ op, ...data }),
         });
         if (r.status === 403) {
+          disconnect?.();
+          disconnect = null;
           document.querySelectorAll('dialog[open]').forEach((d) => d.close());
           $('app').hidden = true;
           $('login').hidden = false;
@@ -515,7 +571,7 @@ export const page = String.raw`<!doctype html>
             const b = node('button', '', x.id === current?.id ? 'active' : '');
             b.append(
               node('div', (x.unread ? '●  ' : '') + x.title, 'clip'),
-              node('small', x.agent + ' · ' + new Date(x.updated).toLocaleDateString()),
+              node('small', x.agent + (x.transport === 'acp' ? ' · ACP' : '') + ' · ' + new Date(x.updated).toLocaleDateString()),
             );
             b.title = x.title;
             b.onclick = () => select(x);
@@ -541,7 +597,8 @@ export const page = String.raw`<!doctype html>
       function labels() {
         $('title').textContent = current?.title || projectName(folder);
         $('context').textContent = projectName(folder);
-        $('target').textContent = (agent === 'shell' ? 'Advanced · Shell' : agent) + '  ⌄';
+        $('nativeHint').hidden = !native;
+        $('target').textContent = (native ? agent + ' · ACP' : agent === 'shell' ? 'Advanced · Shell' : agent) + '  ⌄';
         $('prompt').placeholder = fork
           ? 'Message for the new branch…'
           : agent === 'shell'
@@ -551,28 +608,40 @@ export const page = String.raw`<!doctype html>
           ? 'Fork on send'
           : sending
             ? 'Sending…'
+            : native ? nativeStatus
             : busy && agent !== 'shell'
               ? 'Working…'
               : '';
+        $('status').title = $('status').textContent;
         $('stop').hidden = !busy;
-        $('send').disabled = sending || (!fork && busy && agent !== 'shell');
+        $('disconnect').hidden = !native || !current || busy || offline || !nativeStatus;
+        $('send').disabled = sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
       }
       function setup(f) {
         $('projects').replaceChildren(...projects.map((p) => new Option(p.name, p.folder)));
         $('projects').value = f;
-        $('mode').value = 'simple';
-        $('agent').value = agent === 'shell' ? 'pi' : agent;
+        $('mode').value = native ? 'acp' : 'simple';
+        $('nativeAgent').value = agent === 'antigravity' ? agent : 'pi';
+        $('nativeAgent').onchange();
+        $('agent').value = agent === 'shell' || agent === 'antigravity' ? 'pi' : agent;
         $('mode').onchange();
         $('setup').showModal();
       }
+      $('nativeAgent').onchange = () => {
+        $('requirements').textContent = $('nativeAgent').value === 'pi'
+          ? 'Requires pi-acp and a signed-in Pi installation.'
+          : 'Requires Antigravity CLI with ACP. Sign in using agy acp --login.';
+      };
       $('mode').onchange = () => {
-        $('warning').hidden = $('mode').value === 'simple';
-        $('agentLabel').hidden = !$('warning').hidden;
+        $('warning').hidden = $('mode').value !== 'advanced';
+        $('agentLabel').hidden = $('mode').value !== 'simple';
+        $('nativeSetup').hidden = $('mode').value !== 'acp';
       };
       $('newTop').onclick = $('newChat').onclick = $('choose').onclick = () => setup(folder);
       $('start').onclick = () => {
         folder = $('projects').value;
-        agent = $('mode').value === 'advanced' ? 'shell' : $('agent').value;
+        native = $('mode').value === 'acp';
+        agent = native ? $('nativeAgent').value : $('mode').value === 'advanced' ? 'shell' : $('agent').value;
         $('setup').close();
         select(null);
         input.focus();
@@ -606,7 +675,7 @@ export const page = String.raw`<!doctype html>
           folder +
           (x
             ? '\n\nHarness  ' +
-              x.agent +
+              x.agent + (native ? ' · ACP' : '') +
               '\nModel  ' +
               (x.model || 'Unavailable') +
               '\nReported cost  ' +
@@ -619,10 +688,14 @@ export const page = String.raw`<!doctype html>
               date(x.last_seen)
             : '');
         $('unread').hidden = !x;
-        $('fork').hidden = !x || agent === 'shell';
+        $('fork').hidden = !x || native || agent === 'shell';
         $('fork').textContent = x?.id.startsWith('pi-') ? 'Fork Pi' : 'Copy context';
         $('details').showModal();
       }
+      $('disconnect').onclick = () => {
+        $('details').close();
+        api('close', {id:current.id}).catch(error);
+      };
       $('info').onclick = details;
       $('target').onclick = () => (current ? details() : setup(folder));
       $('fork').onclick = () => {
@@ -649,6 +722,10 @@ export const page = String.raw`<!doctype html>
       function select(x) {
         drafts.set(current?.id || '', input.value);
         revision++;
+        disconnect?.();
+        disconnect = null;
+        nativeStatus = '';
+        offline = false;
         current = x;
         fork = busy = false;
         previous = '';
@@ -658,6 +735,7 @@ export const page = String.raw`<!doctype html>
         if (x) {
           folder = x.folder;
           agent = x.agent;
+          native = x.transport === 'acp';
           x.unread = 0;
           localStorage.last = x.id;
         } else delete localStorage.last;
@@ -667,10 +745,17 @@ export const page = String.raw`<!doctype html>
         if (mobile.matches) side(false);
         labels();
         render();
-        read().catch(error);
+        if (native && x) {
+          disconnect = YYNative.connect(x.id, agent, api, (working, status, closed) => {
+            busy = working;
+            nativeStatus = status;
+            offline = closed;
+            labels();
+          });
+        } else read().catch(error);
       }
       async function read() {
-        if (!current || document.hidden || $('app').hidden) return;
+        if (native || !current || document.hidden || $('app').hidden) return;
         const v = revision,
           near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 85;
         const j = await api('read', { id: current.id, version:previous, seen: near || !previous ? 'yes' : 'no' });
@@ -716,10 +801,18 @@ export const page = String.raw`<!doctype html>
             id: current?.id || '',
             folder,
             agent,
+            ...(native ? {transport:'acp',model:$('nativeModel').value} : {}),
             mode: agent === 'shell' ? 'advanced' : 'simple',
             prompt,
             fork: fork ? 'yes' : 'no',
           });
+          if (native && current?.id === j.id && v === revision) {
+            if (input.value === prompt) input.value = '';
+            resize();
+            input.focus();
+            if (!$('latest').hidden) $('latest').click();
+            return;
+          }
           $('search').value = '';
           await list();
           if (v === revision) {

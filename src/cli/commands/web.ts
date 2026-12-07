@@ -3,6 +3,7 @@ import { getSessionContinuityFilePath } from '../../core/session-continuity-stat
 import { Store, type Chat, type Turn } from './web-store.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -304,6 +305,23 @@ function dispatch(b: Record<string, string>, signal: AbortSignal) {
   store.save(chat);
   return { id: chat.id };
 }
+// The published CLI ships the standalone browser bundle alongside its entry point.
+// Source-mode development builds the same entry once, without runtime CDN access.
+async function browserAsset() {
+  const dir = typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+  if (path.basename(dir) !== 'commands')
+    return fs.readFileSync(path.join(dir, 'web-native.js'));
+  const { build } = await import('esbuild');
+  const result = await build({
+    entryPoints: [path.join(dir, 'web-native.ts')],
+    bundle: true,
+    globalName: 'YYNative',
+    target: 'es2022',
+    write: false,
+  });
+  return result.outputFiles[0]!.contents;
+}
+
 export async function web(action: string) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid port');
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -358,13 +376,16 @@ export async function web(action: string) {
     return;
   }
   if (action !== 'serve') throw Error('Use enable, disable, status or serve');
+  const browser = await browserAsset();
+  // Only the shipped shell may run inline. Never grant executable markup to chat content.
+  const scriptHash = hash(page.split('<script>')[1]!.split('</script>')[0]!).toString('base64');
   const secret = key(),
     sessions = new Map<string, number>();
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      `default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     );
     const deny = () => {
       res.writeHead(403);
@@ -386,6 +407,11 @@ export async function web(action: string) {
     if (req.url === '/') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(page);
+      return;
+    }
+    if (req.url === '/native.js') {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      res.end(browser);
       return;
     }
     if (req.url === '/manifest.webmanifest') {

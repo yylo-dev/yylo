@@ -27,6 +27,7 @@ export default defineConfig({
 
   // External dependencies (don't bundle)
   external: [
+    'esbuild', // only used by source-mode web development
     'fsevents'  // macOS-specific, optional dependency
   ],
 
@@ -54,7 +55,7 @@ export default defineConfig({
   },
 
   // Only add shebang to CLI entries
-  onSuccess: 'chmod +x dist/bin/cli.js && chmod +x dist/bin/feedback-collector.js',
+  onSuccess: 'npm run build:web && chmod +x dist/bin/cli.js && chmod +x dist/bin/feedback-collector.js',
 
   // Development mode
   watch: process.env.NODE_ENV === 'development',
