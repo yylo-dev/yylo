@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { Store } from '../web-store.js';
+import { NativeChats } from '../web-acp.js';
+
+const fixture = resolve('scripts/test-support/web-acp-agent.mjs');
+let home: string, store: Store, server: NativeChats;
+beforeEach(() => {
+  vi.stubEnv('YYLO_PI_ACP_BIN', fixture);
+  vi.stubEnv('YYLO_ANTIGRAVITY_BIN', fixture);
+  home = mkdtempSync(join(tmpdir(), 'yy-web-acp-'));
+  store = new Store(home);
+  store.project(home, 'Test');
+  server = new NativeChats(store);
+});
+afterEach(() => {
+  server.close();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+const call = (op: string, id: string, extra: Record<string, unknown> = {}) =>
+  server.dispatch({ op, id, ...extra }, store.get(id)) as Promise<any>;
+const start = async (agent = 'pi', prompt = 'hello') =>
+  ((await server.dispatch({ op: 'send', agent, prompt, folder: home })) as { id: string }).id;
+async function until(id: string, ready: (p: any) => boolean = (p) => !p.busy) {
+  let page: any;
+  await vi.waitFor(
+    async () => {
+      page = await call('events', id);
+      expect(ready(page), JSON.stringify(page).slice(0, 600)).toBe(true);
+    },
+    { timeout: 5000, interval: 20 },
+  );
+  return page;
+}
+
+describe('native web sessions', () => {
+  it('locks server ownership and recovers interrupted turns without resending', async () => {
+    const owner = new Store(home, true);
+    expect(() => new Store(home, true)).toThrow(/Another/);
+    owner.releaseOwner();
+    store.save({
+      id: 'interrupted',
+      transport: 'acp',
+      agent: 'pi',
+      folder: home,
+      title: 'test',
+      pane: '',
+      history: '',
+      activeTurn: 'turn',
+      remoteId: 'saved',
+    });
+    server = new NativeChats(store);
+    const page = await call('events', 'interrupted');
+    expect(page).toMatchObject({
+      offline: true,
+      busy: false,
+      permissions: [],
+      events: [{ type: 'error', turnId: 'turn' }],
+    });
+    expect(store.get('interrupted')?.remoteId).toBe('saved');
+  });
+  it.each(['pi', 'antigravity'])(
+    'streams %s, changes model and restores without replay',
+    async (agent) => {
+      const id = await start(agent, 'malformed');
+      const page = await until(id);
+      expect(JSON.stringify(page)).toContain(agent + '-test');
+      expect(JSON.stringify(page)).not.toContain('PRIVATE');
+      expect(page.events.map((e: any) => e.type)).toEqual([
+        'user',
+        'tool',
+        'tool',
+        'assistant',
+        'usage',
+        'status',
+      ]);
+      expect(page.events[2].toolCall).toMatchObject({
+        title: 'Edit greeting',
+        status: 'completed',
+      });
+      expect(store.list('').items[0]).toMatchObject({ transport: 'acp', cost: 0.02 });
+      const after = page.events.at(-1).seq;
+      await call('close', id);
+      server = new NativeChats(store);
+      expect((await call('events', id)).offline).toBe(true);
+      const waiting = call('events', id, { after, wait: true });
+      await call('send', id, { prompt: 'next', model: 'b' });
+      expect((await waiting).events[0].seq).toBe(after + 1);
+      expect((await until(id)).model).toBe('b');
+      const replay = await call('events', id, { after });
+      expect(JSON.stringify(replay)).not.toMatch(/REPLAY|malformed/);
+      expect(replay.events.at(-1).text).toBe('end_turn');
+    },
+  );
+  it('scopes permission replies, rejects stale and persistent decisions and cancels concurrent turns', async () => {
+    const a = await start('pi', 'permission'),
+      b = await start('antigravity', 'permission');
+    const pending = async (id: string) =>
+      (await until(id, (p) => p.permissions.length === 1)).permissions[0].requestId;
+    const first = await pending(a),
+      second = await pending(b);
+    await expect(call('send', a, { prompt: 'again' })).rejects.toThrow(/Wait/);
+    await expect(call('permission', b, { requestId: first, optionId: 'yes' })).rejects.toThrow();
+    await expect(call('permission', a, { requestId: first, optionId: 'always' })).rejects.toThrow();
+    await call('permission', a, { requestId: first, optionId: 'yes' });
+    await call('permission', b, { requestId: second, optionId: 'no' });
+    await expect(call('permission', a, { requestId: first, optionId: 'yes' })).rejects.toThrow();
+    expect(JSON.stringify(await until(a))).toContain('Decision yes');
+    expect(JSON.stringify(await until(b))).toContain('Decision no');
+    await call('send', a, { prompt: 'permission' });
+    await pending(a);
+    await call('stop', a);
+    const page = await until(a);
+    expect(page.permissions).toEqual([]);
+    expect(page.events.at(-1).text).toBe('cancelled');
+  });
+  it('bounds replay, retains paged large details and rejects cross-chat access', async () => {
+    const id = await start('pi', 'large');
+    const page = await until(id);
+    expect(JSON.stringify(page).length).toBeLessThan(16384);
+    const seq = page.events.find((e: any) => e.truncated).seq;
+    const first = await call('detail', id, { seq, offset: 0 });
+    expect(first.next).toBe(32768);
+    expect((await call('detail', id, { seq, offset: first.next })).text).toBe('x'.repeat(32768));
+    for (let i = 0; i < 105; i++)
+      server.journal.append(id, 'test', { type: 'status', text: String(i) });
+    const recent = await call('events', id);
+    expect(recent.events).toHaveLength(100);
+    expect(recent.more).toBe(true);
+    expect((await call('events', id, { before: recent.events[0].seq })).events.at(-1).seq).toBe(
+      recent.events[0].seq - 1,
+    );
+    const other = await start();
+    await expect(call('detail', other, { seq })).rejects.toThrow();
+    await expect(call('send', id, { agent: 'antigravity', prompt: 'switch' })).rejects.toThrow();
+  });
+  it('reports missing executables and crashes without persisting stderr', async () => {
+    const id = await start('pi', 'crash');
+    const page = await until(id);
+    expect(page.events.at(-1).type).toBe('error');
+    expect(JSON.stringify(page)).not.toContain('PRIVATE');
+    vi.stubEnv('YYLO_PI_ACP_BIN', join(home, 'missing'));
+    expect((await until(await start())).events.at(-1).text).toContain('pi-acp');
+  });
+  it('enforces HTTP login and origin before native operations', async () => {
+    const listener = createServer().listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const port = (listener.address() as { port: number }).port;
+    listener.close();
+    const origin = 'http://127.0.0.1:' + port;
+    const dir = join(home, 'http');
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', '-e', "require('./src/cli/commands/web.ts').web('serve')"],
+      {
+        env: { ...process.env, YYLO_WEB_HOME: dir, YYLO_WEB_PORT: String(port) },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    );
+    try {
+      await once(child.stdout, 'data');
+      const post = (body: unknown, cookie = '', from = origin) =>
+        fetch(origin + '/api', {
+          method: 'POST',
+          headers: { origin: from, cookie, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const request = { op: 'send', transport: 'acp', agent: 'pi', prompt: 'hello' };
+      expect((await post(request)).status).toBe(403);
+      const password = readFileSync(join(dir, '.env'), 'utf8').trim().slice(9);
+      const cookie = (await post({ op: 'login', password })).headers
+        .get('set-cookie')!
+        .split(';')[0]!;
+      expect((await post(request, cookie, 'https://invalid.example')).status).toBe(403);
+      const { id } = (await (await post(request, cookie)).json()) as { id: string };
+      expect(id).toBeTruthy();
+      await post({ op: 'logout' }, cookie);
+      expect((await post({ op: 'events', id }, cookie)).status).toBe(403);
+    } finally {
+      if (child.exitCode === null) {
+        child.kill();
+        await once(child, 'exit');
+      }
+    }
+  }, 12000);
+});

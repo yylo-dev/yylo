@@ -7,9 +7,10 @@ import { homedir } from 'node:os';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
+import { NativeChats } from './web-acp.js';
 import { page } from './web-page.js';
 
-const home = path.join(homedir(), '.yylo', 'web'),
+const home = path.resolve(process.env.YYLO_WEB_HOME || path.join(homedir(), '.yylo', 'web')),
   env = path.join(home, '.env');
 const port = Number(process.env.YYLO_WEB_PORT || 4876),
   host = '127.0.0.1',
@@ -25,6 +26,7 @@ const tm = (...args: string[]) =>
     timeout: 4000,
   });
 let store: Store;
+let native: NativeChats;
 // Resolve only the exact web scope. Never attribute usage by folder or timing.
 const inspected = new Set<string>();
 function usage(c: Chat) {
@@ -177,7 +179,7 @@ function piFiles() {
   }
   return rows;
 }
-function dispatch(b: Record<string, string>) {
+function dispatch(b: Record<string, string>, signal: AbortSignal) {
   if (b.op === 'project') {
     const folder = fs.realpathSync(b.folder || '');
     if (!fs.statSync(folder).isDirectory() || !b.name?.trim())
@@ -191,6 +193,13 @@ function dispatch(b: Record<string, string>) {
   }
   const record = b.id ? store.get(b.id) : undefined;
   if (b.id && !record) throw Error('Unknown session');
+  if (record?.transport === 'acp' || b.transport === 'acp') {
+    if (b.op === 'unread' && record) {
+      store.seen(record.id, false);
+      return {};
+    }
+    return native.dispatch(b, record, signal);
+  }
   const old = record?.source ? record : undefined,
     c = old ? undefined : record;
   const state = c && capture(c);
@@ -369,7 +378,9 @@ export async function web(action: string) {
     }
     if (req.url === '/disable' && req.method === 'POST' && req.headers['x-control'] === secret) {
       res.end();
-      server.close(() => process.exit(0));
+      sessions.clear();
+      native.close();
+      server.close();
       return;
     }
     if (req.url === '/') {
@@ -427,16 +438,29 @@ export async function web(action: string) {
         res.end('{}');
         return;
       }
-      res.end(JSON.stringify(dispatch(b)));
+      const abort = new AbortController();
+      res.once('close', () => abort.abort());
+      const result = await dispatch(b, abort.signal);
+      if ((sessions.get(token) || 0) < Date.now()) return deny();
+      res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: String(e).slice(0, 400) }));
     }
   });
-  store = new Store(home);
-  refresh();
-  setInterval(refresh, 3000).unref();
+  store = new Store(home, true);
+  server.once('close', () => store.releaseOwner());
   server.listen(port, host, () => {
+    native = new NativeChats(store);
+    const shutdown = () => {
+      sessions.clear();
+      native.close();
+      server.close();
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+    refresh();
+    setInterval(refresh, 3000).unref();
     fs.writeFileSync(control, secret, { mode: 0o600 });
     console.log(url);
   });

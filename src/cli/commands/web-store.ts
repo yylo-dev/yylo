@@ -9,6 +9,9 @@ export type Chat = {
   folder: string;
   agent: string;
   pane: string;
+  transport?: 'acp';
+  remoteId?: string;
+  activeTurn?: string;
   history: string;
   snapshot?: string;
   answer?: string;
@@ -29,9 +32,21 @@ type Statement = {
 type DB = { exec(sql: string): void; prepare(sql: string): Statement };
 export class Store {
   db: DB;
-  constructor(home: string) {
+  // An independent SQLite lock is released by the OS even after an abrupt exit.
+  // Only one daemon may recover interrupted turns for this store.
+  private owner?: DB;
+  constructor(home: string, exclusive = false) {
     // Load only for web serve so other CLI commands retain their Node support.
     const { DatabaseSync } = createRequire(path.join(home, 'web.cjs'))('node:sqlite');
+    if (exclusive) {
+      const owner: DB = new DatabaseSync(path.join(home, 'server-owner.sqlite'));
+      try {
+        owner.exec('BEGIN EXCLUSIVE');
+      } catch {
+        throw Error('Another yy web server owns this store. Choose a separate YYLO_WEB_HOME.');
+      }
+      this.owner = owner;
+    }
     this.db = new DatabaseSync(path.join(home, 'sessions.sqlite'));
     this.db.exec(`PRAGMA busy_timeout=3000;
  CREATE TABLE IF NOT EXISTS projects(folder TEXT PRIMARY KEY,name TEXT NOT NULL);
@@ -48,6 +63,10 @@ export class Store {
         console.warn('Legacy import failed', n, String(e));
       }
     }
+  }
+  releaseOwner() {
+    this.owner?.exec('ROLLBACK');
+    delete this.owner;
   }
   project(folder: string, name: string, rename = true) {
     this.db
@@ -101,7 +120,7 @@ export class Store {
       projects: this.db.prepare('SELECT * FROM projects ORDER BY name COLLATE NOCASE').all(),
       items: this.db
         .prepare(
-          `SELECT id,folder,title,harness AS agent,model,cost_usd AS cost,created,updated,last_seen,unread FROM sessions JOIN projects USING(folder) WHERE ?='' OR instr(lower(title||' '||folder||' '||name||' '||harness||' '||coalesce(model,'')||' '||data),lower(?))>0 ORDER BY updated DESC`,
+          `SELECT id,folder,title,harness AS agent,coalesce(json_extract(data,'$.transport'),'legacy') AS transport,model,cost_usd AS cost,created,updated,last_seen,unread FROM sessions JOIN projects USING(folder) WHERE ?='' OR instr(lower(title||' '||folder||' '||name||' '||harness||' '||coalesce(model,'')||' '||data),lower(?))>0 ORDER BY updated DESC`,
         )
         .all(q, q),
     };

@@ -112,6 +112,7 @@
     "workspace:relocate": "node scripts/workspace-relocation.mjs"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.1",
     "chalk": "^5.3.0",
     "cli-table3": "^0.6.5",
     "commander": "^11.1.0",
