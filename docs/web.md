@@ -29,7 +29,7 @@ changing the environment, once any active turns have finished.
 
 | Backend | Setup | Optional executable override |
 | --- | --- | --- |
-| Pi | Install and sign in to Pi. Install the separate [pi-acp adapter](https://www.npmjs.com/package/pi-acp), for example with `npm install -g pi-acp@0.0.35`. Make sure both `pi` and `pi-acp` resolve. | `YYLO_PI_ACP_BIN` points to the adapter |
+| Pi | Install and sign in to Pi. Install the separate `pi-acp` adapter by svkozak, for example with `npm install -g pi-acp@0.0.35`. Make sure both `pi` and `pi-acp` resolve. | `YYLO_PI_ACP_BIN` points to the adapter |
 | Antigravity | Install the [Antigravity CLI](https://antigravity.google/docs/changelog/) with ACP support. Run `agy acp --login`. | `YYLO_ANTIGRAVITY_BIN` points to `agy`. YYLO supplies the `acp` argument. |
 
 Overrides take a single executable path without shell arguments. The initial
