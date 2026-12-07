@@ -2,14 +2,14 @@
 
 Use Node 22.13 or newer with built-in SQLite. One loopback listener serves
 all projects. From a source checkout, run `npm run build` in `juno-code`
-and substitute `./dist/bin/yylo.sh` for `yy`.
+and substitute `./dist/bin/yylo.sh` for `yylo` (also available as `yy`).
 
 | Command | Result |
 | --- | --- |
-| `yy web enable` | Start in the background |
-| `yy web status` | Check the address and password file |
-| `yy web disable` | Stop HTTP and native agents. Existing tmux sessions survive. |
-| `yy web serve` | Run in the foreground |
+| `yylo web enable` | Start in the background |
+| `yylo web status` | Check the address and password file |
+| `yylo web disable` | Stop HTTP and native agents. Existing tmux sessions survive. |
+| `yylo web serve` | Run in the foreground |
 
 Open [YYLO Web](http://127.0.0.1:4876). Sign in with `PASSWORD` from
 `~/.yylo/web/.env`. Restart after changing it. Sign in again after a restart
@@ -29,7 +29,7 @@ changing the environment, once any active turns have finished.
 
 | Backend | Setup | Optional executable override |
 | --- | --- | --- |
-| Pi | Install and sign in to Pi. Install the separate [pi-acp adapter](https://github.com/svkozak/pi-acp), for example with `npm install -g pi-acp@0.0.35`. Make sure both `pi` and `pi-acp` resolve. | `YYLO_PI_ACP_BIN` points to the adapter |
+| Pi | Install and sign in to Pi. Install the separate [pi-acp adapter](https://www.npmjs.com/package/pi-acp), for example with `npm install -g pi-acp@0.0.35`. Make sure both `pi` and `pi-acp` resolve. | `YYLO_PI_ACP_BIN` points to the adapter |
 | Antigravity | Install the [Antigravity CLI](https://antigravity.google/docs/changelog/) with ACP support. Run `agy acp --login`. | `YYLO_ANTIGRAVITY_BIN` points to `agy`. YYLO supplies the `acp` argument. |
 
 Overrides take a single executable path without shell arguments. The initial
