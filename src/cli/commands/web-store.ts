@@ -12,6 +12,7 @@ export type Chat = {
   transport?: 'acp';
   remoteId?: string;
   activeTurn?: string;
+  awaitingPrompt?: boolean;
   history: string;
   snapshot?: string;
   answer?: string;

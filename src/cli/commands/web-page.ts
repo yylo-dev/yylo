@@ -279,11 +279,74 @@ export const page = String.raw`<!doctype html>
       }
       :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       #older, #newer, #latest { display: block; margin: 0 auto 10px; color: var(--accent); }
-      #permissions, #modelLabel { max-width: 760px; margin: 0 auto 6px; }
+      #permissions { max-width: 760px; margin: 0 auto 6px; }
       #permissions:empty { display: none; }
       #permissions { overflow: auto; max-height: 38vh; overflow-wrap: anywhere; }
-      #modelLabel { font-size: 13px; color: var(--muted); }
-      #nativeModel { width: auto; max-width: 65%; padding: 5px; color: var(--ink); }
+      #modelLabel { margin: 0; min-width: 0; max-width: 44%; }
+      #nativeModel, #target, #prepare {
+        min-height: 36px;
+        padding: 6px 10px;
+        background: var(--rail);
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      #nativeModel { width: 100%; text-overflow: ellipsis; cursor: pointer; }
+      #nativeModel:disabled { cursor: default; color: var(--muted); opacity: 1; }
+      #target { max-width: 36%; }
+      #prepare { color: var(--accent); }
+      #prepare:hover, #target:hover { background: var(--soft); }
+      #compose { padding: 9px 11px; box-shadow: 0 3px 15px #0000000a; }
+      #compose:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 4px 18px #0000000a; }
+      #prompt { outline: none; padding: 5px 6px 11px; line-height: 1.5; }
+      #compose footer { gap: 7px; }
+      #composerHint { display: flex; gap: 10px; justify-content: space-between; max-width: 760px; margin: 7px auto 0; }
+      #composerHint small { font-size: 12px; }
+      #shortcut { text-align: right; }
+      #feed { padding-top: 28px; padding-bottom: 24px; }
+      #empty { max-width: 550px; margin-top: min(16vh, 150px); }
+      #connection { text-align: center; margin: min(18vh, 160px) auto 0; }
+      #choose { color: var(--accent); background: var(--soft); padding: 10px 16px; margin: 12px 0; }
+      #nativeHint { max-width: 360px; margin: 8px auto; }
+      #bar { padding-inline: 16px; }
+      #title { font-weight: 600; }
+      .brand { color: var(--accent); }
+      .native.assistant { margin: 18px 0 20px; }
+      .speaker { text-transform: capitalize; color: var(--accent); margin-bottom: 8px; }
+      .markdown { line-height: 1.64; }
+      .markdown :is(h1,h2,h3,h4) { line-height: 1.25; letter-spacing: -.025em; margin: 1.2em 0 .48em; }
+      .markdown h1 { font-size: 1.55em; }
+      .markdown h2 { font-size: 1.3em; }
+      .markdown h3 { font-size: 1.12em; }
+      .markdown :is(p,ul,ol,blockquote) { margin-block: .72em; }
+      .markdown :is(ul,ol) { padding-left: 1.5em; }
+      .markdown li + li { margin-top: .28em; }
+      .markdown li::marker { color: var(--muted); }
+      .markdown .file-ref {
+        display: inline; min-height: 0; line-height: inherit; padding: 2px 6px;
+        color: var(--accent); background: var(--soft); border-radius: 5px;
+        font: 0.92em/1.4 ui-monospace, monospace; overflow-wrap: anywhere;
+      }
+      .file-ref:hover { text-decoration: underline; }
+      #filePath { overflow-wrap: anywhere; }
+      .code-bar { display: flex; align-items: center; justify-content: space-between; padding: 2px 12px;
+        border: 1px solid var(--line); border-radius: 12px 12px 0 0; background: var(--rail);
+        font: 12px/1.4 system-ui; color: var(--muted); }
+      .code-bar button { min-height: 30px; padding: 4px 6px; }
+      .code-bar + pre { margin-top: 0; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; padding: 14px; }
+      .native.usage summary { font-weight: 500; }
+      .native.tool summary, .native.permission, .native.resolved {
+        overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      }
+      .native.tool { padding: 7px 12px; margin-bottom: 8px; }
+      .native.user { margin-block: 20px; }
+      .approval p { max-height: 12vh; overflow: auto; white-space: pre-wrap; }
+      .approval details { max-height: 16vh; overflow: auto; }
+      .approval summary { padding: 3px 0; }
+      .approval button { min-height: 36px; }
+      .approval { font-size: 14px; }
+      .approval p { margin: 5px 0; }
       .approval, .native.tool { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
       .approval { border-color: var(--accent); }
       .approval button { background: var(--soft); margin: 4px; }
@@ -321,12 +384,29 @@ export const page = String.raw`<!doctype html>
         header {
           padding: 0 5px;
         }
-        #dock {
-          padding-inline: 9px;
-        }
+        #dock { padding: 0 12px max(8px, env(safe-area-inset-bottom)); }
+        #feed { padding: 18px 18px 12px; scrollbar-gutter: auto; }
+        #bar { padding-inline: 6px; }
+        #compose { padding: 7px 9px; }
+        #compose footer { gap: 5px; }
+        #nativeModel, #target, #prepare { min-height: 38px; padding-inline: 8px; }
+        #send { width: 38px; height: 38px; min-height: 38px; flex: none; }
+        #composerHint { margin-top: 5px; }
+        #composerHint small { font-size: 11px; }
+        #empty { margin-top: 6vh; }
+        .markdown { line-height: 1.55; }
         button {
           min-height: 44px;
         }
+      }
+      @media (max-width: 390px), (max-height: 470px) {
+        #shortcut { display: none; }
+        #modelLabel { max-width: 34%; }
+        #prepare { font-size: 12px; }
+      }
+      @media (max-height: 470px) {
+        #permissions { max-height: 32vh; }
+        #empty { margin-top: 0; }
       }
     </style>
   </head>
@@ -377,6 +457,7 @@ export const page = String.raw`<!doctype html>
             <button id="choose">Choose project and agent</button>
             <p id="nativeHint" class="muted">Native agents can run tools without asking. Use a trusted project.</p>
           </div>
+          <div id="connection" hidden></div>
           <button id="older" hidden>Earlier activity</button>
           <div id="messages" aria-label="Conversation"></div>
           <button id="newer" hidden>Later activity</button>
@@ -384,7 +465,7 @@ export const page = String.raw`<!doctype html>
         <div id="dock">
           <button id="latest" hidden>Jump to latest</button>
           <div id="permissions" aria-live="polite"></div>
-          <label id="modelLabel" hidden>Next model <select id="nativeModel"></select></label>
+
           <div id="notice" role="status"></div>
           <form id="compose">
             <textarea
@@ -396,7 +477,9 @@ export const page = String.raw`<!doctype html>
             ></textarea>
             <footer>
               <button type="button" class="clip" id="target"></button
-              ><small class="grow clip" id="status"></small
+              ><button type="button" id="prepare" title="Start this agent in the selected project without sending a prompt">Connect for models</button
+              ><label id="modelLabel" hidden><select id="nativeModel" aria-label="Model for next message"></select></label
+              ><span class="grow"></span
               ><button type="button" id="stop" hidden>Stop</button
               ><button id="send" class="primary" aria-label="Send" title="Send">
                 <svg
@@ -415,9 +498,14 @@ export const page = String.raw`<!doctype html>
               </button>
             </footer>
           </form>
+          <div id="composerHint"><small id="status" role="status"></small><small id="shortcut"></small></div>
         </div>
       </main>
     </div>
+    <dialog id="fileDialog">
+      <h2>File path</h2><pre id="filePath"></pre>
+      <button data-close>Close</button><button class="primary" id="copyPath">Copy path</button>
+    </dialog>
     <dialog id="project">
       <form id="projectForm">
         <h2>Save project</h2>
@@ -482,6 +570,8 @@ export const page = String.raw`<!doctype html>
         disconnect = null,
         nativeStatus = '',
         offline = false,
+        preparing = false,
+        connecting = false,
         fork = false,
         busy = false,
         sending = false,
@@ -517,6 +607,30 @@ export const page = String.raw`<!doctype html>
       document
         .querySelectorAll('[data-close]')
         .forEach((b) => (b.onclick = () => b.closest('dialog').close()));
+      const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+      $('shortcut').textContent = shortcut + 'Enter to send · Shift+Enter for a new line';
+      $('send').title = 'Send (' + shortcut + 'Enter)';
+      input.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
+      async function copyText(button, text) {
+        const original = button.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          button.textContent = 'Copied';
+          setTimeout(() => {button.textContent = original;}, 1200);
+        } catch {
+          button.textContent = 'Select text to copy';
+        }
+      }
+      $('copyPath').onclick = () => copyText($('copyPath'), $('filePath').textContent);
+      $('messages').onclick = (event) => {
+        const file = event.target.closest('.file-ref');
+        if (file) {
+          $('filePath').textContent = file.dataset.path;
+          $('fileDialog').showModal();
+        }
+        const copy = event.target.closest('.copy-code');
+        if (copy) copyText(copy, copy.parentElement.nextElementSibling.textContent);
+      };
       function error(e) {
         $($('app').hidden ? 'authError' : 'notice').textContent = e.message;
       }
@@ -598,7 +712,9 @@ export const page = String.raw`<!doctype html>
         $('title').textContent = current?.title || projectName(folder);
         $('context').textContent = projectName(folder);
         $('nativeHint').hidden = !native;
-        $('target').textContent = (native ? agent + ' · ACP' : agent === 'shell' ? 'Advanced · Shell' : agent) + '  ⌄';
+        const name = agent === 'pi' ? 'Pi' : agent === 'antigravity' ? 'Antigravity' : agent;
+        $('target').textContent = (native ? name : agent === 'shell' ? 'Shell' : agent + ' · Simple') + '  ⌄';
+        $('target').title = current ? 'Session details' : 'Choose project and agent';
         $('prompt').placeholder = fork
           ? 'Message for the new branch…'
           : agent === 'shell'
@@ -608,14 +724,17 @@ export const page = String.raw`<!doctype html>
           ? 'Fork on send'
           : sending
             ? 'Sending…'
-            : native ? nativeStatus
+            : connecting ? 'Connecting…' : native ? nativeStatus || (current ? 'Loading…' : 'Agent default')
             : busy && agent !== 'shell'
               ? 'Working…'
               : '';
         $('status').title = $('status').textContent;
+        $('prepare').hidden = !native || (!!current && !offline);
+        $('prepare').disabled = busy || sending || connecting;
+        $('stop').textContent = preparing ? 'Cancel' : 'Stop';
         $('stop').hidden = !busy;
         $('disconnect').hidden = !native || !current || busy || offline || !nativeStatus;
-        $('send').disabled = sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
+        $('send').disabled = connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
       }
       function setup(f) {
         $('projects').replaceChildren(...projects.map((p) => new Option(p.name, p.folder)));
@@ -725,7 +844,9 @@ export const page = String.raw`<!doctype html>
         disconnect?.();
         disconnect = null;
         nativeStatus = '';
-        offline = false;
+        if (preparing && current && current.id !== x?.id)
+          api('stop',{id:current.id,setupOnly:true}).catch(error);
+        preparing = offline = false;
         current = x;
         fork = busy = false;
         previous = '';
@@ -746,7 +867,8 @@ export const page = String.raw`<!doctype html>
         labels();
         render();
         if (native && x) {
-          disconnect = YYNative.connect(x.id, agent, api, (working, status, closed) => {
+          disconnect = YYNative.connect(x.id, agent, api, (working, status, closed, opening) => {
+            preparing = opening;
             busy = working;
             nativeStatus = status;
             offline = closed;
@@ -777,16 +899,51 @@ export const page = String.raw`<!doctype html>
         if (follow) {feed.scrollTop = feed.scrollHeight;lastScroll=feed.scrollTop}
       }
       feed.onscroll = () => {
+        if (native) return;
         const y = feed.scrollTop;
         if (y < 20 || y < lastScroll) $('bar').classList.remove('away');
         else if (y > lastScroll + 2) $('bar').classList.add('away');
         lastScroll = y;
       };
       input.onkeydown = (e) => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !mobile.matches) {
-          e.preventDefault();
-          $('compose').requestSubmit();
+        if (e.key !== 'Enter' || e.altKey || e.isComposing || e.keyCode === 229) return;
+        if (e.shiftKey) {
+          if (e.metaKey || e.ctrlKey) {
+            e.preventDefault();
+            input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end');
+            resize();
+          }
+          return;
         }
+        if (mobile.matches && !e.metaKey && !e.ctrlKey) return;
+        e.preventDefault();
+        if (!e.repeat && !$('send').disabled) $('compose').requestSubmit();
+      };
+      $('prepare').onclick = async () => {
+        if (!native || connecting || busy || sending) return;
+        const v = revision;
+        connecting = true;
+        $('notice').textContent = '';
+        labels();
+        try {
+          const j = await api('prepare', {transport:'acp', id:current?.id, folder, agent});
+          $('search').value = '';
+          await list();
+          if (v !== revision) {
+            await api('stop',{id:j.id,setupOnly:true});
+            return;
+          }
+          const chat = items.find(x=>x.id===j.id);
+          if (!chat) throw Error('Open the new chat from the project list.');
+          const draft = input.value;
+          select(chat);
+          if (!current || !draft) return;
+          drafts.delete('');
+          input.value = draft;
+          resize();
+          input.focus();
+        } catch(e) { error(e); }
+        finally { connecting=false; labels(); }
       };
       $('compose').onsubmit = async (e) => {
         e.preventDefault();
@@ -797,6 +954,8 @@ export const page = String.raw`<!doctype html>
         labels();
         $('notice').textContent = '';
         try {
+          // A new prompt explicitly returns this tab to the live tail.
+          if (native) feed.scrollTop = feed.scrollHeight;
           const j = await api('send', {
             id: current?.id || '',
             folder,
@@ -807,6 +966,8 @@ export const page = String.raw`<!doctype html>
             fork: fork ? 'yes' : 'no',
           });
           if (native && current?.id === j.id && v === revision) {
+            sessionStorage.removeItem('yy.model.' + j.id);
+            list().catch(error);
             if (input.value === prompt) input.value = '';
             resize();
             input.focus();
@@ -827,7 +988,7 @@ export const page = String.raw`<!doctype html>
           labels();
         }
       };
-      $('stop').onclick = () => api('stop', { id: current.id }).catch(error);
+      $('stop').onclick = () => api('stop', { id: current.id, setupOnly:preparing }).catch(error);
       let timer;
       $('search').oninput = () => {
         clearTimeout(timer);

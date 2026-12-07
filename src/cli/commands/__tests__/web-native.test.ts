@@ -30,6 +30,21 @@ describe('native web rendering', () => {
     expect(root.querySelector('.hljs-keyword')?.textContent).toBe('const');
     expect(root.lastElementChild?.getAttribute('data-seq')).toBe('3');
   });
+  it('shows inert file labels, decodes paths as text and preserves unchanged streaming blocks', () => {
+    const { root, log } = view();
+    log.append([msg(1, '[folder](file:///Users/me/a%20b/%3Cimg%3E)\n\n**par')], true);
+    expect(root.querySelector('a,img')).toBeNull();
+    const file = root.querySelector<HTMLButtonElement>('.file-ref')!;
+    expect(file.textContent).toBe('folder');
+    expect(file.dataset.path).toBe('/Users/me/a b/<img>');
+    expect(root.querySelector('strong')?.textContent).toBe('par');
+    log.append([msg(2, 'tial')], true);
+    expect(root.querySelector('.file-ref')).toBe(file);
+    expect(root.querySelector('strong')?.textContent).toBe('partial');
+    log.append([msg(3, 'end_turn', 'status')]);
+    expect(root.querySelector('strong')).toBeNull();
+    expect(root.textContent).toContain('**partial');
+  });
   it('rejects executable markup, automatic image loads, unsafe links and code fence injection', () => {
     const { root, log } = view();
     log.append([

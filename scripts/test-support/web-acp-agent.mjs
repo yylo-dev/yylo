@@ -24,6 +24,7 @@ let promptId;
 const done = (stopReason = 'end_turn') => send({ id: promptId, result: { stopReason } });
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
+  if (method === 'initialize' && process.env.YY_TEST_HOLD_INIT) continue;
   if (method === 'initialize')
     send({
       id,
@@ -58,6 +59,27 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (prompt.startsWith('benchmark-history-')) {
       text('Answer ' + prompt);
+      done();
+      continue;
+    }
+    if (prompt === 'Summarize the project layout') {
+      const root = 'file:///Users/developer/Projects/yylo/packages/cli/src';
+      for (const part of [
+        '## Project layout\n\nThe CLI keeps the **session runtime** separate from the web interface.\n\n',
+        '- [commands](' + root + '/commands) handles requests.\n',
+        '- [sessions](' + root + '/sessions) stores conversation history.\n',
+        '- [web](' + root + '/web) renders agent updates.\n\n',
+        'Start the local app with this command.\n\n```bash\nyy web serve\n```',
+      ]) {
+        text(part);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+      update({
+        sessionUpdate: 'usage_update',
+        used: 75,
+        size: 4096,
+        cost: { amount: 0.02, currency: 'USD' },
+      });
       done();
       continue;
     }

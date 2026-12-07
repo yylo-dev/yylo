@@ -30,9 +30,11 @@ export class NativeChats {
     if (record && record.transport !== 'acp') throw Error('Start a separate native chat');
     const id = record?.id ?? randomUUID();
     const session = this.live.get(id);
-    if (b.op === 'send') {
-      const { prompt, model } = b;
-      if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000)
+    if (b.op === 'send' || b.op === 'prepare') {
+      const prepare = b.op === 'prepare';
+      const prompt = prepare ? '' : b.prompt;
+      const model = b.model;
+      if (typeof prompt !== 'string' || (!prepare && (!prompt.trim() || prompt.length > 32000)))
         throw Error('Enter up to 32000 characters');
       if (model !== undefined && typeof model !== 'string') throw Error('Invalid model');
       const agent = b.agent || record?.agent;
@@ -55,7 +57,8 @@ export class NativeChats {
             id,
             agent,
             folder,
-            title: prompt.slice(0, 65),
+            title: prepare ? 'New ' + agent + ' conversation' : prompt.slice(0, 65),
+            ...(prepare ? { awaitingPrompt: true } : {}),
             transport: 'acp',
             pane: '',
             history: '',
@@ -65,12 +68,13 @@ export class NativeChats {
           () => this.live.delete(id),
         );
       this.live.set(id, s);
-      s.send(prompt, model);
+      if (prepare) s.prepare();
+      else s.send(prompt, model);
       return { id };
     }
     if (!record) throw Error('Choose a native chat');
     if (b.op === 'stop') {
-      session?.stop();
+      if (!b.setupOnly || session?.preparing) session?.stop();
       return {};
     }
     if (b.op === 'close') {
@@ -98,6 +102,7 @@ export class NativeChats {
     return {
       ...page,
       busy: !!current?.busy,
+      preparing: !!current?.preparing,
       offline: !current,
       permissions: current?.permissions ?? [],
       models: current?.models ?? [],

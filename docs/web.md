@@ -40,10 +40,17 @@ Capabilities can vary across versions.
    folder under another name to rename it.
 2. Open the project and agent picker. Choose **Native · ACP**, a project,
    and Pi or Antigravity. Start a new chat to change backend or project.
-3. Send a prompt. Desktop Enter sends and Shift+Enter inserts a line.
+3. Send immediately with the agent default, or choose **Connect for models**
+   to start the selected agent in the trusted project without sending your draft.
+   If it offers models, choose one in the composer before sending. **Cancel**
+   stops setup. Leaving a connected chat keeps it available in the sidebar.
+   Cmd+Enter or Ctrl+Enter sends at every width. Plain Enter sends on desktop
+   and inserts a line in narrow windows. Shift+Enter inserts a line everywhere.
    Expand tool rows to inspect reported inputs, results and file changes.
    Open truncated data one part at a time. Model choices and usage appear
    only when supplied. Select an available model for the next turn.
+   Expand **Usage** for details. Select a local file label to inspect or copy
+   the path. This does not open the file or grant access to it.
 4. Review any permission request before deciding. YYLO offers supported
    one-time choices and cancellation. Unanswered requests expire after two
    minutes. **Agents can execute tools without issuing an ACP request.**
@@ -109,10 +116,13 @@ From a source checkout on macOS or Linux, use Node 22 and run in `juno-code`:
 npm ci
 npm run build
 ./node_modules/.bin/playwright-core install chromium --only-shell
+node scripts/test-web-composer.mjs
 npm run test:web-acp-performance
 ```
 
-The script starts the built server on a temporary port with a fresh home,
+The composer check exercises keyboard shortcuts, pre-prompt model discovery,
+streaming Markdown and local file labels. Set `YY_WEB_SCREENSHOTS` to an existing
+output directory to capture narrow and desktop PNGs. The performance script starts the built server on a temporary port with a fresh home,
 headless Chromium and deterministic stdio peers for both backend profiles.
 It requires no model credentials. It checks ordering, cancellation, pagination,
 bounded rendering and detail retrieval. Correctness failures exit nonzero.
@@ -129,10 +139,13 @@ percentiles.
 | History | Send 5,000 turns through the API and verify 10,000 ordered user and assistant messages. Reload, page back and return to the tail. Measure 120 animation-frame intervals during programmatic scrolling. Aim for roughly 60 frames per second on a 60 Hz browser. |
 | Large tool | Send 10 MiB of output, open its preview in Chromium and retrieve the complete detail through bounded API pages. Inspect frame gaps and preview time for stalls. |
 
-The existing browser shell uses locally bundled markdown-it and highlight.js.
+The browser bundles markdown-it and highlight.js locally. Remend temporarily
+completes partial Markdown while a response streams. Once the turn ends the
+renderer uses the exact received text. Morphdom updates changed elements and
+preserves unchanged content.
 This keeps the same project picker, authentication and terminal controls
 without introducing React and a second chat state manager. Raw HTML and
-remote Markdown images are disabled. Links must use HTTP or HTTPS. The
+remote Markdown images are disabled. Only HTTP and HTTPS links navigate. The
 browser updates changed rows on animation frames and mounts at most 120 rows.
 The server batches short text deltas for 8 ms. Shorter batches leave more time
 for browser rendering and can increase journal writes during dense streams.

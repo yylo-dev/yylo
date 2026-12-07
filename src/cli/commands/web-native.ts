@@ -11,6 +11,7 @@ type Page = {
   events: EventRow[];
   more: boolean;
   busy: boolean;
+  preparing?: boolean;
   offline: boolean;
   permissions: Permission[];
   models: { id: string; name: string }[];
@@ -22,7 +23,7 @@ export function connect(
   id: string,
   agent: string,
   api: Api,
-  update: (busy: boolean, status: string, offline: boolean) => void,
+  update: (busy: boolean, status: string, offline: boolean, preparing: boolean) => void,
 ) {
   const lifetime = new AbortController(),
     signal = lifetime.signal;
@@ -48,21 +49,46 @@ export function connect(
   const error = (e: unknown) => {
     if (!signal.aborted) byId('notice').textContent = String(e);
   };
+  const preference = 'yy.model.' + id;
+  model.onchange = () => {
+    sessionStorage.setItem(preference, model.value);
+    model.title = model.options[model.selectedIndex]?.textContent || 'Next model';
+  };
   function controls(p: Page) {
+    const welcome = byId('connection');
+    welcome.hidden = !!log.last;
+    if (!welcome.hidden) {
+      const heading = p.preparing
+        ? 'Connecting to ' + agent + '…'
+        : p.offline
+          ? 'Session saved'
+          : 'Ready to chat';
+      const hint = p.preparing
+        ? 'Waiting for the agent to report its models.'
+        : p.offline
+          ? 'Reconnect to see available models.'
+          : p.models.length
+            ? 'Choose a model below or send with the current one.'
+            : 'This agent uses its configured model.';
+      welcome.replaceChildren(el('h2', heading), el('p', hint, 'muted'));
+    }
     active = p.busy;
     offline = p.offline;
     update(
       active,
-      p.permissions.length
-        ? 'Approval needed'
-        : offline
-          ? 'Saved · send to try resume'
-          : active
-            ? 'Working…'
-            : 'Ready',
+      p.preparing
+        ? 'Connecting…'
+        : p.permissions.length
+          ? 'Approval needed'
+          : offline
+            ? 'Saved · send to try resume'
+            : active
+              ? 'Working…'
+              : 'Ready',
       offline,
+      !!p.preparing,
     );
-    const choices = JSON.stringify([p.models, p.model]);
+    const choices = JSON.stringify([p.models, p.model, p.offline, p.preparing]);
     if (choices !== modelKey) {
       modelKey = choices;
       const options = p.models.map((m) => {
@@ -76,11 +102,15 @@ export function connect(
         options.unshift(current);
       }
       model.replaceChildren(...options);
-      model.value = p.models.some((m) => m.id === p.model) ? p.model! : '';
-
-      model.parentElement!.hidden = !p.models.length;
+      const pending = sessionStorage.getItem(preference);
+      const desired = p.models.some((m) => m.id === pending) ? pending : p.model;
+      model.value = p.models.some((m) => m.id === desired) ? desired! : '';
+      model.title = p.models.length
+        ? 'Next model · ' + model.options[model.selectedIndex]?.textContent
+        : 'This agent did not offer model choices';
+      model.parentElement!.hidden = p.offline || !!p.preparing;
     }
-    model.disabled = active;
+    model.disabled = active || !p.models.length;
     const key = JSON.stringify(p.permissions);
     if (key === decisionKey) return;
     decisionKey = key;
@@ -91,7 +121,11 @@ export function connect(
         el('strong', 'Permission requested'),
         el('p', decision.toolCall.title || 'Tool request'),
       );
-      toolBody(card, decision.toolCall);
+      const context = el('details');
+      context.append(el('summary', 'Review request'));
+      toolBody(context, decision.toolCall);
+      context.open = true;
+      card.append(context);
       async function answer(optionId: string) {
         const buttons = card.querySelectorAll('button');
         buttons.forEach((b) => (b.disabled = true));
@@ -181,7 +215,7 @@ export function connect(
         const near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
         if (cursor !== undefined && !near && p.events.length) history = true;
         if (!history) {
-          log.append(p.events);
+          log.append(p.events, p.busy && !p.more);
           if (p.events.length || cursor === undefined) feed.scrollTop = feed.scrollHeight;
         }
         cursor = p.events.at(-1)?.seq ?? cursor ?? 0;
@@ -193,7 +227,7 @@ export function connect(
           stopped = true;
           return;
         }
-        update(active, 'Reconnecting…', offline);
+        update(active, 'Reconnecting…', offline, false);
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
@@ -201,7 +235,9 @@ export function connect(
   void follow();
   return () => {
     lifetime.abort();
+    byId('connection').hidden = true;
     permissions.replaceChildren();
+    model.onchange = null;
     model.replaceChildren();
     model.parentElement!.hidden = older.hidden = newer.hidden = latest.hidden = true;
     older.disabled = newer.disabled = false;

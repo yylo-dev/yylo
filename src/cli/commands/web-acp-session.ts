@@ -29,6 +29,7 @@ export class NativeSession {
   private flushTimer: NodeJS.Timeout | undefined;
   private text = '';
   private retainedBytes = 0;
+  preparing = false;
   private accepting = false;
   private cancelling = false;
   private closed = false;
@@ -81,6 +82,7 @@ export class NativeSession {
     if (this.closed || session !== this.chat.remoteId) return;
     if (u.sessionUpdate === 'config_option_update') {
       this.configure(u.configOptions);
+      this.journal.wake(this.chat.id);
       return;
     }
     if (!this.accepting || this.cancelling) return; // load may replay the entire transcript
@@ -277,8 +279,36 @@ export class NativeSession {
     this.store.metadata(this.chat);
   }
 
+  // Explicit model discovery owns the same session as the next prompt. It never
+  // submits a synthetic turn to the provider or grants tool permissions.
+  prepare() {
+    if (this.busy || this.closed) throw Error('Wait for the current turn or cancel it');
+    if (this.conn) return;
+    this.preparing = true;
+    this.chat.activeTurn = randomUUID();
+    this.store.save(this.chat);
+    this.journal.wake(this.chat.id);
+    this.arm(45000, 'Agent setup timed out. Check installation and sign-in.');
+    void this.open()
+      .then(() => {
+        if (this.closed) return;
+        this.preparing = false;
+        delete this.chat.activeTurn;
+        this.store.metadata(this.chat);
+        this.arm(30 * 60 * 1000, 'Idle session expired.');
+        this.journal.wake(this.chat.id);
+      })
+      .catch(() =>
+        this.close('Could not connect. Check the agent installation, sign-in and saved session.'),
+      );
+  }
+
   send(prompt: string, model?: string) {
     if (this.busy || this.closed) throw Error('Wait for the current turn or cancel it');
+    if (this.chat.awaitingPrompt) {
+      this.chat.title = prompt.slice(0, 65);
+      delete this.chat.awaitingPrompt;
+    }
     this.chat.activeTurn = randomUUID();
     this.store.save(this.chat);
     for (const text of chunks(prompt, 2000)) this.emit({ type: 'user', text });

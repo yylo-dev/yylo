@@ -1,3 +1,5 @@
+import morphdom from 'morphdom';
+import remend from 'remend';
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/core';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -19,12 +21,50 @@ const md = new MarkdownIt({
     return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
   },
 }).disable('image');
-md.validateLink = (url) => /^https?:\/\//i.test(url);
+md.validateLink = (url) =>
+  /^(?:https?:\/\/|file:\/\/\/)/i.test(url) || url === 'streamdown:incomplete-link';
 md.renderer.rules.link_open = (tokens, i, options, _env, self) => {
   tokens[i]!.attrSet('target', '_blank');
   tokens[i]!.attrSet('rel', 'noopener noreferrer');
   return self.renderToken(tokens, i, options);
 };
+
+// Convert non-web references in a detached tree before anything becomes interactive.
+// Paths are inert text. No browser navigation or server filesystem request is issued.
+function markdown(text: string, streaming: boolean) {
+  const content = el('div', '', 'markdown');
+  content.innerHTML = md.render(streaming ? remend(text) : text);
+  for (const link of Array.from(content.querySelectorAll('a'))) {
+    const href = link.getAttribute('href') || '';
+    if (/^https?:\/\//i.test(href)) continue;
+    const local = /^file:\/\/\//i.test(href);
+    const label = local ? el('button') : el('span');
+    label.append(...Array.from(link.childNodes));
+    if (local) {
+      let path = href.slice(7);
+      try {
+        path = decodeURIComponent(path);
+      } catch {
+        /* Preserve malformed escapes literally. */
+      }
+      label.className = 'file-ref';
+      label.setAttribute('type', 'button');
+      label.dataset.path = path;
+      label.title = 'Show path · ' + path;
+    }
+    link.replaceWith(label);
+  }
+  for (const code of Array.from(content.querySelectorAll('pre > code'))) {
+    const pre = code.parentElement!;
+    const bar = el('div', '', 'code-bar');
+    const copy = el('button', 'Copy', 'copy-code');
+    copy.type = 'button';
+    copy.setAttribute('aria-label', 'Copy code');
+    bar.append(el('span', code.className.replace(/^language-/, '') || 'Code'), copy);
+    pre.before(bar);
+  }
+  return content;
+}
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const n = document.createElement(tag);
@@ -152,17 +192,19 @@ export class Transcript {
   get first() {
     return this.rows[0]?.first ?? 0;
   }
+  private streaming: Row | undefined;
   private lastSeq = 0;
   get last() {
     return this.lastSeq;
   }
   clear() {
+    this.streaming = undefined;
     this.rows = [];
     this.tools.clear();
     this.lastSeq = 0;
     this.root.replaceChildren();
   }
-  append(events: EventRow[]) {
+  append(events: EventRow[], streaming = false) {
     const dirty = new Set<Row>();
     for (const e of events) {
       if (e.seq <= this.lastSeq) continue;
@@ -187,9 +229,11 @@ export class Transcript {
         }
       }
       const key =
-        e.toolCall && e.type === 'tool'
-          ? JSON.stringify([e.turnId, e.toolCall.toolCallId])
-          : undefined;
+        e.type === 'usage'
+          ? JSON.stringify([e.turnId])
+          : e.toolCall && e.type === 'tool'
+            ? JSON.stringify([e.turnId, e.toolCall.toolCallId])
+            : undefined;
       const tail = this.rows.at(-1);
       let row = key ? this.tools.get(key) : undefined;
       if (row && row.details.length >= 8) row = undefined;
@@ -258,6 +302,11 @@ export class Transcript {
       if (old.key && this.tools.get(old.key) === old) this.tools.delete(old.key);
       dirty.delete(old);
     }
+    const tail = this.rows.at(-1);
+    const live = streaming && tail?.type === 'assistant' ? tail : undefined;
+    if (this.streaming && this.streaming !== live && this.streaming.node.parentElement)
+      dirty.add(this.streaming);
+    this.streaming = live;
     for (const row of dirty) this.paint(row);
   }
   private paint(row: Row) {
@@ -271,6 +320,7 @@ export class Transcript {
         d.append(el('summary'), el('div'));
         n.append(d);
       }
+      d.querySelector('summary')!.title = tool.title || tool.kind || 'Tool';
       d.querySelector('summary')!.textContent =
         (tool.title || tool.kind || 'Tool') +
         ' · ' +
@@ -280,6 +330,7 @@ export class Transcript {
       const show = () => {
         body.replaceChildren();
         if (!d.open) return;
+        if ((tool.title?.length ?? 0) > 60) field(body, 'Action', tool.title);
         toolBody(body, tool);
         for (const seq of row.details) body.append(detailPager(seq, this.load));
       };
@@ -287,12 +338,19 @@ export class Transcript {
       show();
       return;
     }
-    n.replaceChildren();
     if (row.type === 'assistant') {
-      const content = el('div', '', 'markdown');
-      content.innerHTML = md.render(row.text);
-      n.append(el('small', this.agent), content);
-    } else n.textContent = row.text;
+      const content = markdown(row.text, this.streaming === row);
+      const old = n.querySelector<HTMLElement>('.markdown');
+      if (old) morphdom(old, content, { onBeforeElUpdated: (a, b) => !a.isEqualNode?.(b) });
+      else n.append(el('small', this.agent, 'speaker'), content);
+    } else if (row.type === 'usage') {
+      const d = n.querySelector('details') ?? el('details');
+      d.replaceChildren(el('summary', 'Usage'), el('div', row.text.replace(/^Usage · /, '')));
+      n.replaceChildren(d);
+    } else {
+      n.hidden = row.type === 'status' && row.text === 'Complete';
+      n.textContent = row.text;
+    }
     for (const seq of row.details) n.append(detailPager(seq, this.load));
   }
 }

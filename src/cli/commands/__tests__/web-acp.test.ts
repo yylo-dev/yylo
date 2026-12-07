@@ -41,6 +41,47 @@ async function until(id: string, ready: (p: any) => boolean = (p) => !p.busy) {
 }
 
 describe('native web sessions', () => {
+  it.each(['pi', 'antigravity'])(
+    'discovers %s models without sending a prompt, then reuses the chat',
+    async (agent) => {
+      const { id } = (await server.dispatch({ op: 'prepare', agent, folder: home })) as {
+        id: string;
+      };
+      const ready = await until(id);
+      expect(ready.events).toEqual([]);
+      expect(ready.models.map((m: { id: string }) => m.id)).toEqual(['a', 'b']);
+      const remote = store.get(id)?.remoteId;
+      expect(remote).toBeTruthy();
+      await call('send', id, { prompt: 'slow', model: 'b' });
+      await until(
+        id,
+        (p) => p.model === 'b' && p.events.some((e: any) => e.text === 'Waiting for cancellation'),
+      );
+      await call('stop', id, { setupOnly: true });
+      expect((await call('events', id)).busy).toBe(true);
+      await call('stop', id);
+      await until(id);
+      expect(store.get(id)).toMatchObject({ remoteId: remote, title: 'slow', model: 'b' });
+      await call('close', id);
+      await call('prepare', id);
+      expect((await until(id)).offline).toBe(false);
+      expect(store.get(id)?.remoteId).toBe(remote);
+    },
+  );
+  it('allows cancelling connection setup and blocks concurrent sends', async () => {
+    vi.stubEnv('YY_TEST_HOLD_INIT', '1');
+    const { id } = (await server.dispatch({ op: 'prepare', agent: 'pi', folder: home })) as {
+      id: string;
+    };
+    expect(await call('events', id)).toMatchObject({ preparing: true, busy: true });
+    await expect(call('send', id, { prompt: 'race' })).rejects.toThrow(/Wait/);
+    await call('stop', id, { setupOnly: true });
+    expect(await call('events', id)).toMatchObject({
+      preparing: false,
+      busy: false,
+      offline: true,
+    });
+  });
   it('locks server ownership and recovers interrupted turns without resending', async () => {
     const owner = new Store(home, true);
     expect(() => new Store(home, true)).toThrow(/Another/);
