@@ -645,13 +645,16 @@ git --git-dir="$archive/modules/backend" --work-tree="$archive/checkout/backend"
 
 ### Local browser console
 
-Run `yylo web enable` with tmux and Node 22.13+ installed. Open
+Run `yylo web enable` with Node 22.13+ installed. Open
 [YYLO Web](http://127.0.0.1:4876) and use PASSWORD from `~/.yylo/web/.env`.
 For an unreleased checkout, run `npm run build` in `juno-code` and substitute
 `./dist/bin/yylo.sh` for `yylo`. The shorter `yy` alias accepts the same commands.
 
-Choose **Add project** to name an existing folder. Start a Simple agent chat
-or an Advanced shell. The sidebar groups searchable history by project.
+Choose **Add project** to name an existing folder. Native mode streams Pi
+(via `pi-acp`) or Antigravity (`agy acp`) directly into the browser. Install
+and sign in to your chosen backend first. Agents can run tools without asking.
+Simple agent chats and Advanced shells remain available with tmux.
+The sidebar groups history by project.
 Session details show reported usage and let you mark a conversation unread.
 Only trusted users should sign in. They can run commands as your local account.
 

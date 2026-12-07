@@ -101,7 +101,8 @@ export class NativeSession {
         if (u.content.type !== 'text') return;
         this.text += u.content.text;
         if (this.text.length >= 2000) this.flush();
-        else this.flushTimer ??= setTimeout(() => this.flush(), 16);
+        // Leave room for network delivery and the browser’s animation-frame batch.
+        else this.flushTimer ??= setTimeout(() => this.flush(), 8);
         break;
       case 'tool_call':
       case 'tool_call_update': {

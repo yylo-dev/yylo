@@ -2332,16 +2332,17 @@ function configureCommandSurface(program: Command): void {
   configureTmuxCommand(program);
   program
     .command('web')
-    .description('Manage the localhost chat app for named projects and persistent tmux sessions')
+    .description('Manage local Pi and Antigravity ACP chats and persistent tmux sessions')
     .addHelpText('after', `
   yy web enable    Start in the background at http://127.0.0.1:4876
   yy web status    Show the listener and password file
-  yy web disable   Stop HTTP and keep tmux sessions
+  yy web disable   Stop HTTP and native agents, keeping tmux sessions
   yy web serve     Run in the foreground
 
-Requires tmux and Node 22.13+ with node:sqlite. Set YYLO_WEB_PORT to change the port.
+Use Node 22.13+ with node:sqlite. Set YYLO_WEB_PORT to change the port.
+Native runs pi-acp or agy acp in your project. Agents can run tools without asking.
 Sign in with PASSWORD from ~/.yylo/web/.env. Add a named folder in Projects.
-Simple sends YYLO prompts. Advanced runs a full local shell. Only grant trusted access.
+Simple and Advanced require tmux. Advanced runs a full local shell. Only grant trusted access.
 History and read state live in ~/.yylo/web/sessions.sqlite. See docs/web.md.
 `)
     .argument('<action>', 'enable, disable, status or serve')

@@ -48,6 +48,19 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/prompt' && params.sessionId === sessionId) {
     promptId = id;
     const prompt = params.prompt[0].text;
+    if (prompt === 'benchmark-clock') {
+      for (let i = 0; i < 35; i++) {
+        text('**tick' + i + 'x' + Date.now() + '** ');
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+      done();
+      continue;
+    }
+    if (prompt.startsWith('benchmark-history-')) {
+      text('Answer ' + prompt);
+      done();
+      continue;
+    }
     if (prompt === 'crash') {
       console.error('PRIVATE DIAGNOSTIC');
       process.exit(7);
