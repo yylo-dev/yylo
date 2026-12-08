@@ -143,7 +143,7 @@ classify_prebootstrap_command() {
         esac
     done
     case "$PREBOOTSTRAP_COMMAND" in
-        -V|--version|info|where|capabilities|benchmark|ledger|kanban|wiki|task|merge|integration|evidence|tmux) return 0 ;;
+        -V|--version|info|where|capabilities|benchmark|ledger|kanban|wiki|task|merge|integration|evidence|tmux|web) return 0 ;;
         doctor) [ "$PREBOOTSTRAP_SUBCOMMAND" = "workspace" ] && return 0 ;;
         init)
             # Mode initialization must validate its plan before any copied hook/bootstrap.

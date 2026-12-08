@@ -20,6 +20,10 @@ const configOptions = [
     ],
   },
 ];
+// Expose only a fixed capability for a synthetic test credential, never its value.
+if (process.env.YY_TEST_PROJECT_KEY === 'fixture only') {
+  configOptions[0].options.push({ value: 'project', name: 'Project model' });
+}
 let promptId;
 const done = (stopReason = 'end_turn') => send({ id: promptId, result: { stopReason } });
 for await (const line of createInterface({ input: process.stdin })) {

@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import * as path from 'node:path';
 import { existsSync as requireExists, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -55,14 +56,7 @@ export interface ControllerResolution {
   controller_workspace?: { passed: boolean; checks: Record<string, boolean> } | null;
 }
 
-/** Invoke the installed shared resolver so wrappers, runners, and Node use one contract. */
-export function resolveController(
-  workingDirectory: string,
-  operation: ControllerOperation = 'diagnostic',
-  options: { ignoreEnvironmentAssertions?: boolean; trustedResolver?: boolean; env?: NodeJS.ProcessEnv } = {},
-): ControllerResolution {
-  const simpleHint = hasSimpleWorkspaceHint(workingDirectory);
-  const trustedResolver = options.trustedResolver || simpleHint;
+function findResolver(workingDirectory: string, trustedResolver: boolean): string {
   let search = discoveryDirectory(workingDirectory);
   let resolver = trustedResolver
     ? PACKAGED_CONTROLLER_RESOLVER
@@ -71,6 +65,36 @@ export function resolveController(
     search = path.dirname(search);
     resolver = path.join(search, '.juno_task', 'scripts', 'controller_resolver.py');
   }
+  return resolver;
+}
+
+/** Resolve a selected project without blocking other web sessions or inheriting
+ * the listener's routing assertions. Follow CLI discovery, but run packaged
+ * resolver code instead of executing a script supplied by the selected project.
+ */
+export async function childProfileDirectory(workingDirectory: string): Promise<string> {
+  const simple = hasSimpleWorkspaceHint(workingDirectory);
+  if (!simple && !requireExists(findResolver(workingDirectory, false))) return workingDirectory;
+  const env = buildChildProcessEnvironment(process.env, { PYTHONDONTWRITEBYTECODE: '1' });
+  delete env.JUNO_TASK_ROOT;
+  delete env.JUNO_CONTROLLER_BRANCH;
+  delete env.JUNO_WORKSPACE_ROLE;
+  const { stdout } = await promisify(execFile)('python3', [
+    PACKAGED_CONTROLLER_RESOLVER, '--cwd', workingDirectory, '--operation', 'diagnostic',
+    '--ignore-environment-assertions',
+  ], { cwd: workingDirectory, env, encoding: 'utf8', timeout: 15000, maxBuffer: 1024 * 1024 });
+  return path.resolve((JSON.parse(stdout) as ControllerResolution).path);
+}
+
+/** Invoke the installed shared resolver so wrappers, runners, and Node use one contract. */
+export function resolveController(
+  workingDirectory: string,
+  operation: ControllerOperation = 'diagnostic',
+  options: { ignoreEnvironmentAssertions?: boolean; trustedResolver?: boolean; env?: NodeJS.ProcessEnv } = {},
+): ControllerResolution {
+  const simpleHint = hasSimpleWorkspaceHint(workingDirectory);
+  const trustedResolver = options.trustedResolver || simpleHint;
+  const resolver = findResolver(workingDirectory, trustedResolver);
   if (!requireExists(resolver)) {
     if (simpleHint) throw new Error('Installed Simple workspace resolver is missing. Repair the CLI package explicitly; refusing local-script or controller fallback.');
     const currentRoot = path.resolve(workingDirectory);

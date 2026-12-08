@@ -295,8 +295,20 @@ export const page = String.raw`<!doctype html>
       #nativeModel { width: 100%; text-overflow: ellipsis; cursor: pointer; }
       #nativeModel:disabled { cursor: default; color: var(--muted); opacity: 1; }
       #target { max-width: 36%; }
-      #prepare { color: var(--accent); }
-      #prepare:hover, #target:hover { background: var(--soft); }
+      #prepare {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        width: max-content;
+        min-height: 32px;
+        padding: 5px 10px;
+        color: var(--accent);
+        background: var(--soft);
+        border-color: transparent;
+      }
+      #prepare:hover, #prepare:focus-visible { border-color: var(--accent); }
+      #target:hover { background: var(--soft); }
       #compose { padding: 9px 11px; box-shadow: 0 3px 15px #0000000a; }
       #compose:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 4px 18px #0000000a; }
       #prompt { outline: none; padding: 5px 6px 11px; line-height: 1.5; }
@@ -389,7 +401,8 @@ export const page = String.raw`<!doctype html>
         #bar { padding-inline: 6px; }
         #compose { padding: 7px 9px; }
         #compose footer { gap: 5px; }
-        #nativeModel, #target, #prepare { min-height: 38px; padding-inline: 8px; }
+        #nativeModel, #target { min-height: 38px; padding-inline: 8px; }
+        #prepare { min-height: 36px; }
         #send { width: 38px; height: 38px; min-height: 38px; flex: none; }
         #composerHint { margin-top: 5px; }
         #composerHint small { font-size: 11px; }
@@ -477,7 +490,13 @@ export const page = String.raw`<!doctype html>
             ></textarea>
             <footer>
               <button type="button" class="clip" id="target"></button
-              ><button type="button" id="prepare" title="Start this agent in the selected project without sending a prompt">Connect for models</button
+              ><button type="button" id="prepare" aria-describedby="prepareHint"
+                title="Connect to the selected agent to see available models. Your draft stays unsent.">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M3 7h4m6 0h8M3 17h8m6 0h4" />
+                  <circle cx="10" cy="7" r="3" /><circle cx="14" cy="17" r="3" />
+                </svg>Models</button
               ><label id="modelLabel" hidden><select id="nativeModel" aria-label="Model for next message"></select></label
               ><span class="grow"></span
               ><button type="button" id="stop" hidden>Stop</button
@@ -498,6 +517,7 @@ export const page = String.raw`<!doctype html>
               </button>
             </footer>
           </form>
+          <span id="prepareHint" hidden>Connect to the selected agent in this project to see available models without sending a message.</span>
           <div id="composerHint"><small id="status" role="status"></small><small id="shortcut"></small></div>
         </div>
       </main>

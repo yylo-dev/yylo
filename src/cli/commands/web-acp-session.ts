@@ -184,6 +184,15 @@ export class NativeSession {
   }
 
   private async open() {
+    const { projectChildEnvironment } = await import('../../core/config.js');
+    let env: NodeJS.ProcessEnv;
+    try {
+      env = await projectChildEnvironment(this.chat.folder);
+    } catch {
+      // Configuration and resolver diagnostics can contain private project data.
+      this.close('Cannot load the project environment. Check YYLO configuration and file permissions.');
+      return;
+    }
     const sdk = await import('@agentclientprotocol/sdk/unstable');
     if (this.closed) return;
     const pi = this.chat.agent === 'pi';
@@ -192,6 +201,7 @@ export class NativeSession {
       : process.env.YYLO_ANTIGRAVITY_BIN || 'agy';
     const child = (this.child = spawn(bin, pi ? [] : ['acp'], {
       cwd: this.chat.folder,
+      env,
       stdio: ['pipe', 'pipe', 'ignore'],
       detached: process.platform !== 'win32',
     }));

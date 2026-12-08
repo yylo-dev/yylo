@@ -2399,11 +2399,11 @@ async function main(): Promise<void> {
   // before Commander can consume --help or the `--` delimiter and before YYLO
   // loads configuration, installs assets, or touches session state.
   const initialArgs = process.argv.slice(2);
-  if (initialArgs[0] === 'web') {
+  const initialLeading = classifyLeadingCommand(initialArgs);
+  if (initialLeading.command === 'web') {
     await program.parseAsync(process.argv);
     return;
   }
-  const initialLeading = classifyLeadingCommand(initialArgs);
   if (initialArgs[initialLeading.index] === 'benchmark') {
     await runBenchmarkDelegate(initialArgs.slice(initialLeading.index + 1));
     return;

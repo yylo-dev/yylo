@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,8 +16,13 @@ const port = socket.address().port;
 await new Promise((resolve) => socket.close(resolve));
 const home = mkdtempSync(join(tmpdir(), 'yy-web-composer-'));
 const fixture = resolve('scripts/test-support/web-acp-agent.mjs');
-const child = spawn(process.execPath, [resolve('dist/bin/cli.mjs'), 'web', 'serve'], {
-  cwd: home,
+// A multi-project listener must never bootstrap or absorb the launch project's environment.
+const launch = join(home, 'launch');
+mkdirSync(join(launch, '.juno_task/scripts'), { recursive: true });
+writeFileSync(join(launch, '.juno_task/scripts/bootstrap.sh'), 'exit 61\n');
+writeFileSync(join(launch, '.env.yylo'), 'YY_TEST_PROJECT_KEY="fixture only"\n');
+const child = spawn(resolve('dist/bin/yylo.sh'), ['--quiet', 'web', 'serve'], {
+  cwd: launch,
   stdio: ['ignore', 'ignore', 'inherit'],
   env: {
     HOME: home,
@@ -60,6 +65,10 @@ try {
   await page.fill('#password', readFileSync(join(home, '.env'), 'utf8').trim().slice(9));
   await page.press('#password', 'Enter');
   await page.click('#choose');
+  await page.click('#another');
+  await page.fill('#name', 'Example project');
+  await page.fill('#folder', home);
+  await page.locator('#projectForm button.primary').click();
   await page.selectOption('#nativeAgent', 'antigravity');
   await page.click('#start');
   const prompt = page.locator('#prompt');
@@ -68,9 +77,28 @@ try {
   if (baseline) await page.click('#send');
   else {
     assert.equal(requests.filter((r) => r.op === 'prepare').length, 0);
-    await page.click('#prepare');
+    const models = page.getByRole('button', { name: 'Models', exact: true });
+    for (const [label, width, height] of [
+      ['desktop', 1280, 800],
+      ['narrow', 469, 556],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await models.waitFor();
+      const size = await models.evaluate((el) => ({
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+        grow: getComputedStyle(el).flexGrow,
+      }));
+      assert.ok(size.width <= 100 && size.height <= 38 && size.grow === '0', JSON.stringify(size));
+      console.log(label, 'Models', size);
+      assert.match(await models.ariaSnapshot(), /Models/);
+      assert.match(await models.getAttribute('title'), /Connect/);
+      if (screens) await page.screenshot({ path: join(screens, 'yy-models-' + label + '.png') });
+    }
+    await models.click();
     await page.waitForSelector('#nativeModel:enabled');
     assert.equal(await prompt.inputValue(), question);
+    assert.equal(await page.locator('#nativeModel option[value=project]').count(), 0);
     assert.equal(requests.filter((r) => r.op === 'send').length, 0);
     await page.selectOption('#nativeModel', 'b');
     await page.reload();

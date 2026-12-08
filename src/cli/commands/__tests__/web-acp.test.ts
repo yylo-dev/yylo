@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -41,6 +41,38 @@ async function until(id: string, ready: (p: any) => boolean = (p) => !p.busy) {
 }
 
 describe('native web sessions', () => {
+  it.each(['pi', 'antigravity'])(
+    'isolates %s project credentials across concurrent discovery and reloads on reconnect',
+    async (agent) => {
+      const other = join(home, 'other');
+      mkdirSync(other);
+      store.project(other, 'Other');
+      vi.stubEnv('YY_TEST_PROJECT_KEY', 'listener');
+      writeFileSync(join(home, '.env.yylo'), 'export YY_TEST_PROJECT_KEY="fixture only"\n');
+      const prepare = async (folder: string) =>
+        ((await server.dispatch({ op: 'prepare', agent, folder })) as { id: string }).id;
+      const [first, second] = await Promise.all([prepare(home), prepare(other)]);
+      const [a, b] = await Promise.all([until(first), until(second)]);
+      expect(a.models.map((m: { id: string }) => m.id)).toContain('project');
+      expect(b.models.map((m: { id: string }) => m.id)).not.toContain('project');
+      expect(process.env.YY_TEST_PROJECT_KEY).toBe('listener');
+      expect(JSON.stringify([a, b, store.get(first), store.get(second)])).not.toContain(
+        'fixture only',
+      );
+      await call('close', first);
+      writeFileSync(join(home, '.env.yylo'), 'YY_TEST_PROJECT_KEY=changed\n');
+      await call('prepare', first);
+      expect((await until(first)).models.map((m: { id: string }) => m.id)).not.toContain('project');
+    },
+  );
+  it('keeps configuration parse diagnostics out of native history', async () => {
+    mkdirSync(join(home, '.juno_task'));
+    writeFileSync(join(home, '.juno_task', 'config.json'), '{"secret":"private fixture",bad}');
+    const page = await until(await start());
+    expect(page.offline).toBe(true);
+    expect(JSON.stringify(page)).toContain('Cannot load the project environment');
+    expect(JSON.stringify(page)).not.toContain('private fixture');
+  });
   it.each(['pi', 'antigravity'])(
     'discovers %s models without sending a prompt, then reuses the chat',
     async (agent) => {

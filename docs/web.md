@@ -32,7 +32,17 @@ changing the environment, once any active turns have finished.
 | Pi | Install and sign in to Pi. Install the separate `pi-acp` adapter by svkozak, for example with `npm install -g pi-acp@0.0.35`. Make sure both `pi` and `pi-acp` resolve. | `YYLO_PI_ACP_BIN` points to the adapter |
 | Antigravity | Install the [Antigravity CLI](https://antigravity.google/docs/changelog/) with ACP support. Run `agy acp --login`. | `YYLO_ANTIGRAVITY_BIN` points to `agy`. YYLO supplies the `acp` argument. |
 
-Overrides take a single executable path without shell arguments. The initial
+Each new native agent reads the selected project's YYLO environment into its
+own child process. Project values override inherited variables. Ordinary projects
+load `.env.yylo` then the configured `envFilePath` when present. Metadata
+controllers use their authorized profile binding or a protected controller
+`.env.yylo` (regular file, mode 0600). No project files are initialized.
+Keep project credentials out of the listener's shell environment because
+inherited variables are available to every child. After changing credentials,
+close the idle agent in session details and reconnect with **Models**.
+
+Executable overrides come from the listener environment and take a single
+executable path without shell arguments. The initial
 integration was exercised with Pi 1.6.1, pi-acp 0.0.35 and agy 1.5.24.
 Capabilities can vary across versions.
 
@@ -40,7 +50,7 @@ Capabilities can vary across versions.
    folder under another name to rename it.
 2. Open the project and agent picker. Choose **Native · ACP**, a project,
    and Pi or Antigravity. Start a new chat to change backend or project.
-3. Send immediately with the agent default, or choose **Connect for models**
+3. Send immediately with the agent default, or choose **Models**
    to start the selected agent in the trusted project without sending your draft.
    If it offers models, choose one in the composer before sending. **Cancel**
    stops setup. Leaving a connected chat keeps it available in the sidebar.
