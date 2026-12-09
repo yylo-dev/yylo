@@ -923,6 +923,27 @@ class ValidationProfilesRoundTripTests(unittest.TestCase):
             "after_merge": True, "disposable_paths": ["app/node_modules"]}})
         self.assertTrue(task_runtime.load_config(self.controller)["cleanup"]["after_merge"])
 
+    def test_cleanup_policy_accepts_only_exact_hidden_dependency_cache_roots(self) -> None:
+        # Keep this explicit so adding a name requires reviewing the public contract.
+        for root in (".venv", ".venv_backend", ".pytest_cache", ".mypy_cache", ".ruff_cache"):
+            for path in (root, "backend/" + root):
+                with self.subTest(path=path):
+                    self.write_config({**self.base_config(), "cleanup": {
+                        "after_merge": True, "disposable_paths": [path]}})
+                    first = task_runtime.load_config(self.controller)
+                    self.assertEqual(first["cleanup"]["disposable_paths"], [path])
+                    self.write_config(first)
+                    self.assertEqual(task_runtime.load_config(self.controller), first)
+        for path in (".env", ".env.local", "scripts/.backend_env", ".git", ".juno_task",
+                     ".ssh", ".cache", ".venv*", ".venv_private", ".venv_backend_backup",
+                     ".pytest_cache_private", ".private/.venv", ".venv/.env",
+                     "backend/.pytest_cache/data", "backend/../.venv", "backend//.venv",
+                     "./.venv", ".venv/", ".venv/..", "backend/.env/.venv"):
+            with self.subTest(path=path):
+                self.write_config({**self.base_config(), "cleanup": {"disposable_paths": [path]}})
+                with self.assertRaises(task_runtime.TaskWorkspaceError):
+                    task_runtime.load_config(self.controller)
+
     def test_absent_profiles_stay_absent_across_renormalization(self) -> None:
         self.write_config(self.base_config())
         first = task_runtime.load_config(self.controller)

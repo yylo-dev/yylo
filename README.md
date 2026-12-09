@@ -606,6 +606,17 @@ overrides it with true or false. Keep `cleanup.disposable_paths` limited to
 exact disposable paths. Unknown ignored content, active tasks and uncertain
 ownership prevent removal. Cleanup failure does not undo delivery.
 
+Hidden paths are rejected except for an explicitly listed dependency/cache root
+named `.venv`, `.venv_backend`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache`.
+These names must be the final component, with no hidden parent components (for
+example, `backend/.venv` is valid). They are not automatically disposable after
+hydration. After upgrading the CLI **and its managed controller runtime**, an
+owner can add `.venv_backend` to the existing `cleanup.disposable_paths` list,
+then preview cleanup again. Other ignored files still block removal, including
+`.env*`, `scripts/.backend_env`, cookies and logs. Never allowlist a broad parent
+such as `scripts` to work around a skip; every ignored descendant of a declared
+root is disposable.
+
 Initialized submodules are skipped by default. With matching controller support
 and owner approval, set `cleanup.submodules.policy` to `preserve_then_remove`.
 This retains clean private top-level checkouts and Git history in a

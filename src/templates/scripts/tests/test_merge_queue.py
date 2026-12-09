@@ -186,6 +186,82 @@ class NativeDeliveryTests(unittest.TestCase):
         self.assertEqual(result["cleanup"]["worktrees"][0]["status"], "removed")
         self.assertFalse(source.exists())
 
+    def hidden_cleanup_source(self):
+        source = self.f.branch("TASK")
+        commit(source, "tracked scripts", "scripts/README.md", "keep in Git\n")
+        commit(source, "tracked backend", "backend/README.md", "keep in Git\n")
+        tip = commit(source, "ignored hydration outputs", ".gitignore",
+                     ".venv*\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.env*\n"
+                     "scripts/.backend_env\nscripts/cookie_if.txt\nscripts/logs/\n"
+                     "scripts/__pycache__/\n")
+        self.f.queue("TASK", tip)
+        self.f.runtime.land(self.f.controller, "TASK")
+        return source, tip
+
+    def test_cleanup_hidden_venv_requires_explicit_path_and_preserves_branch(self):
+        source, tip = self.hidden_cleanup_source()
+        venv = source / ".venv_backend"
+        (venv / "bin").mkdir(parents=True)
+        # Real venvs have interpreter symlinks; do not follow their contents.
+        (venv / "bin/python").symlink_to(sys.executable)
+        (venv / "pyvenv.cfg").write_text("home = task-local\n")
+        for apply in (False, True):
+            result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+            self.assertEqual(result["worktrees"][0]["reason"], "unknown_ignored_content")
+            self.assertTrue(venv.exists())
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend"]
+        preview = self.f.runtime.cleanup(self.f.controller, "TASK")
+        self.assertEqual(preview["worktrees"][0]["status"], "eligible")
+        self.assertTrue(source.exists())
+        result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(result["worktrees"][0]["status"], "removed")
+        self.assertFalse(source.exists())
+        self.assertEqual(command(self.f.repository, "rev-parse", "TASK"), tip)
+        again = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(again["worktrees"][0]["reason"], "already_removed")
+
+    def test_cleanup_exact_nested_hidden_caches_and_pycache(self):
+        source, _ = self.hidden_cleanup_source()
+        paths = ["backend/.venv", "backend/.pytest_cache", "backend/.mypy_cache",
+                 "backend/.ruff_cache", "scripts/__pycache__"]
+        for relative in paths:
+            directory = source / relative
+            directory.mkdir(parents=True)
+            (directory / "generated").write_text("disposable")
+        self.f.config["cleanup"]["disposable_paths"] = paths
+        result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(result["worktrees"][0]["status"], "removed")
+
+    def test_cleanup_hidden_allowlist_preserves_secret_log_and_prefix_siblings(self):
+        source, _ = self.hidden_cleanup_source()
+        (source / ".venv_backend").mkdir()
+        (source / ".venv_backend/pyvenv.cfg").write_text("disposable")
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend", "scripts/__pycache__"]
+        for relative in (".env", ".env.local", "scripts/.backend_env", "scripts/cookie_if.txt",
+                         "scripts/logs/session.log", ".venv_backend_backup/private"):
+            with self.subTest(path=relative):
+                private = source / relative
+                private.parent.mkdir(parents=True, exist_ok=True)
+                private.write_text("must survive")
+                for apply in (False, True):
+                    result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+                    self.assertEqual(result["worktrees"][0]["reason"], "unknown_ignored_content")
+                    self.assertEqual(private.read_text(), "must survive")
+                private.unlink()
+
+    def test_cleanup_hidden_venv_root_symlink_is_not_disposable(self):
+        source, _ = self.hidden_cleanup_source()
+        outside = self.f.root / "outside-venv"
+        outside.mkdir()
+        (outside / "private").write_text("must survive")
+        (source / ".venv_backend").symlink_to(outside, target_is_directory=True)
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend"]
+        for apply in (False, True):
+            result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+            self.assertEqual(result["worktrees"][0]["reason"], "ignored_path_symlink")
+            self.assertEqual((outside / "private").read_text(), "must survive")
+            self.assertTrue(source.exists())
+
     def test_cleanup_environment_overrides_config_and_invalid_refuses_before_merge(self):
         source, _ = self.cleanup_source()
         self.f.config["cleanup"]["after_merge"] = True
