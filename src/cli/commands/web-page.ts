@@ -537,7 +537,7 @@ export const page = String.raw`<!doctype html>
           >Existing folder on this Mac<input
             id="folder"
             required
-            placeholder="/Users/me/code/project" /></label
+            placeholder="/path/to/project" /></label
         ><small>Saving the same folder updates its name.</small>
         <p id="projectError"></p>
         <button type="button" data-close>Cancel</button><button class="primary">Save</button>
