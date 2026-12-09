@@ -1,5 +1,12 @@
 # YYLO release notes
 
+## 0.2.18
+
+- Add live Pi UI auto-exit parity for `ygl` (`yy antigravity --pi-ui` / `--live`) with `-i`/`--max-iterations`, `--session-dir`, `--auto-exit`/`--no-auto-exit`, `/dev/tty` stdin fallback, and error exit propagation while keeping bare `ygl` interactive.
+- Enable `--live` for orchestrated `yy -s antigravity --live` across CLI validation, `ShellBackend`, `antigravity.py`, and `ServiceInstaller`, with structured capture receipts and compatibility for `--thinking` and `--additional-args`.
+- Sync bundled `yylo-skills` submodule reference to `v2.1.3`.
+- Retire slow legacy migration and older controller-generation suites from the fast/release Vitest configs (retaining them in `npm run test:full`) and verify managed assets explicitly during release preparation.
+
 ## 0.2.17
 
 - Add loopback `yylo web` (`yy web`) console with multi-folder tmux sessions, Pi history, SQLite-backed conversation and usage persistence grouped by named project, native Pi and Antigravity ACP streaming chats, project environment and controller credential resolution, model discovery, remembered project choices, and idle ACP agent sleeping.
