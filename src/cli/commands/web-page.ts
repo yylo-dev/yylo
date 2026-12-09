@@ -430,11 +430,14 @@ export const page = String.raw`<!doctype html>
     <form id="login">
       <span class="brand">YYLO</span>
       <h2>Local workspace</h2>
-      <label
-        >Password<input id="password" type="password" autocomplete="current-password" required
-      /></label>
+      <label for="password">Password</label>
+      <div class="row">
+        <input id="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-describedby="passwordHint" required data-token-paste />
+        <button type="button" id="reveal" aria-controls="password" aria-label="Show password">Show</button>
+      </div>
+      <p class="muted" id="passwordHint">Run <code>yy web status</code> to find the password file. Paste the password value. For generated passwords, you can also paste the whole <code>PASSWORD=</code> line into the empty field.</p>
       <p id="authError" role="alert"></p>
-      <button class="primary">Sign in</button>
+      <button id="signIn" class="primary">Sign in</button>
     </form>
     <div id="app" hidden>
       <div id="shade" hidden></div>
@@ -667,17 +670,26 @@ export const page = String.raw`<!doctype html>
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ op, ...data }),
+        }).catch((e) => {
+          if (signal?.aborted) throw e;
+          throw Error('Cannot reach YYLO. Check yy web status and reopen the address it reports.');
         });
-        if (r.status === 403) {
+        const j = await r.json().catch(() => null);
+        if (op === 'login' && r.status === 401 && j?.error === 'invalid_password')
+          throw Error('Incorrect password. Check the password file for this server with yy web status.');
+        if (r.status === 403 && j?.error === 'sign_in_required') {
           disconnect?.();
           disconnect = null;
           document.querySelectorAll('dialog[open]').forEach((d) => d.close());
           $('app').hidden = true;
           $('login').hidden = false;
-          throw Error(op === 'login' ? 'Incorrect password' : 'Sign in to continue');
+          throw Error('Sign in to continue');
         }
-        const j = await r.json();
-        if (!r.ok) throw Error(j.error);
+        if (r.status === 403 || r.status === 401)
+          throw Error('Access denied. Open the exact address shown by yy web status and try again.');
+        if (!j || typeof j !== 'object' || r.status >= 500)
+          throw Error('Unexpected server response. Check yy web status and reload this page.');
+        if (!r.ok) throw Error(j.error || 'Request failed. Reload and try again.');
         return j;
       }
       function node(tag, text, cls) {
@@ -1070,14 +1082,41 @@ export const page = String.raw`<!doctype html>
         $('app').hidden = false;
         select(items.find((x) => x.id === localStorage.last) || null,undefined,false);
       }
-      $('login').onsubmit = (e) => {
+      const password = $('password'), signIn = $('signIn'), reveal = $('reveal');
+      function showPassword(visible) {
+        password.type = visible ? 'text' : 'password';
+        reveal.textContent = visible ? 'Hide' : 'Show';
+        reveal.setAttribute('aria-label', reveal.textContent + ' password');
+      }
+      reveal.onclick = () => showPassword(password.type === 'password');
+      password.oninput = () => { $('authError').textContent = ''; };
+      password.onpaste = (e) => {
+        if (!password.hasAttribute('data-token-paste') || password.readOnly ||
+            password.selectionStart !== 0 || password.selectionEnd !== password.value.length) return;
+        const pasted = e.clipboardData?.getData('text/plain');
+        const token = pasted?.match(/^\s*(?:PASSWORD=)?([a-fA-F0-9]{64})\s*$/)?.[1];
+        if (!token || token === pasted) return;
         e.preventDefault();
-        api('login', { password: $('password').value })
-          .then(() => {
-            $('password').value = '';
-            return boot();
-          })
-          .catch(error);
+        password.setRangeText(token, 0, password.value.length, 'end');
+        password.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      $('login').onsubmit = async (e) => {
+        e.preventDefault();
+        if (signIn.disabled) return;
+        $('authError').textContent = '';
+        signIn.disabled = password.readOnly = true;
+        signIn.textContent = 'Signing in…';
+        try {
+          await api('login', { password: password.value });
+          password.value = '';
+          showPassword(false);
+          await boot();
+        } catch (e) {
+          error(e);
+        } finally {
+          signIn.disabled = password.readOnly = false;
+          signIn.textContent = 'Sign in';
+        }
       };
       boot().catch((e) => {
         if (e.message !== 'Sign in to continue') error(e);

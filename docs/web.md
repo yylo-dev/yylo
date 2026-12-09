@@ -12,7 +12,9 @@ and substitute `./dist/bin/yylo.sh` for `yylo` (also available as `yy`).
 | `yylo web serve` | Run in the foreground |
 
 Open [YYLO Web](http://127.0.0.1:4876). Sign in with `PASSWORD` from
-`~/.yylo/web/.env`. Restart after changing it. Sign in again after a restart
+`~/.yylo/web/.env`. For a generated password, paste its value or the entire
+`PASSWORD=…` line into the empty field. For custom passwords, enter only the
+value. Use **Show** to check it privately. Restart after changing it. Sign in again after a restart
 or one day. Set `YYLO_WEB_PORT` consistently for another port. Only one
 server may own a data directory. For a separate instance, set both a different
 port and a private `YYLO_WEB_HOME` before running any of the commands.

@@ -399,6 +399,9 @@ export async function web(action: string) {
   if (action !== 'serve') throw Error('Use enable, disable, status or serve');
   const browser = await browserAsset();
   // Only the shipped shell may run inline. Never grant executable markup to chat content.
+  // Only normalize clipboard input for generated-format credentials. A custom
+  // password can itself be a literal PASSWORD= line. Keep the script hash stable.
+  const loginPage = /^[a-f0-9]{64}$/i.test(password) ? page : page.replace('data-token-paste', '');
   const scriptHash = hash(page.split('<script>')[1]!.split('</script>')[0]!).toString('base64');
   const secret = key(),
     sessions = new Map<string, number>();
@@ -408,9 +411,9 @@ export async function web(action: string) {
       'Content-Security-Policy',
       `default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     );
-    const deny = () => {
-      res.writeHead(403);
-      res.end();
+    const deny = (error?: 'invalid_password' | 'sign_in_required') => {
+      res.writeHead(error === 'invalid_password' ? 401 : 403);
+      res.end(error ? JSON.stringify({ error }) : undefined);
     };
     const authority = req.headers.host;
     if (![host + ':' + port, 'localhost:' + port].includes(authority || '')) return deny();
@@ -427,7 +430,7 @@ export async function web(action: string) {
     }
     if (req.url === '/') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.end(page);
+      res.end(loginPage);
       return;
     }
     if (req.url === '/native.js') {
@@ -469,7 +472,8 @@ export async function web(action: string) {
       const b = JSON.parse(raw),
         token = req.headers.cookie?.match(/(?:^|; *)yyweb=([a-f0-9]+)/)?.[1] || '';
       if (b.op === 'login') {
-        if (!timingSafeEqual(hash(String(b.password)), hash(password))) return deny();
+        if (!timingSafeEqual(hash(String(b.password)), hash(password)))
+          return deny('invalid_password');
         const id = key();
         sessions.set(id, Date.now() + 86400000);
         res.setHeader(
@@ -479,7 +483,7 @@ export async function web(action: string) {
         res.end('{}');
         return;
       }
-      if ((sessions.get(token) || 0) < Date.now()) return deny();
+      if ((sessions.get(token) || 0) < Date.now()) return deny('sign_in_required');
       if (b.op === 'logout') {
         sessions.delete(token);
         res.end('{}');
@@ -488,7 +492,7 @@ export async function web(action: string) {
       const abort = new AbortController();
       res.once('close', () => abort.abort());
       const result = await dispatch(b, abort.signal);
-      if ((sessions.get(token) || 0) < Date.now()) return deny();
+      if ((sessions.get(token) || 0) < Date.now()) return deny('sign_in_required');
       res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode = 400;
