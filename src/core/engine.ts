@@ -799,7 +799,7 @@ export class ExecutionEngine extends EventEmitter {
     }
 
     const allowEmptyInstructionForPiLiveInteractiveSession =
-      request.subagent === 'pi' &&
+      (request.subagent === 'pi' || request.subagent === 'antigravity') &&
       request.live === true &&
       request.liveInteractiveSession === true &&
       typeof request.resume === 'string' &&

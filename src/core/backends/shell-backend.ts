@@ -6,9 +6,10 @@
  */
 
 import { spawn, ChildProcess } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import fsExtra from 'fs-extra';
 import type { Backend } from '../backend-manager.js';
 import {
@@ -862,13 +863,14 @@ export class ShellBackend implements Backend {
         args.push('--output-format', env.GEMINI_OUTPUT_FORMAT || 'stream-json');
       }
 
-      // For Python scripts, add the agents configuration if provided
-      if (isPython && request.arguments?.agents) {
+      // For Python scripts (other than antigravity), add the agents/tool restriction flags
+      const isAntigravity = subagentType === 'antigravity';
+      if (isPython && !isAntigravity && request.arguments?.agents) {
         args.push('--agents', String(request.arguments.agents));
       }
 
       // For Python scripts, add available tools from built-in set if provided (--tools)
-      if (isPython && request.arguments?.tools && Array.isArray(request.arguments.tools)) {
+      if (isPython && !isAntigravity && request.arguments?.tools && Array.isArray(request.arguments.tools)) {
         args.push('--tools');
         args.push(...(request.arguments.tools as string[]));
       }
@@ -876,6 +878,7 @@ export class ShellBackend implements Backend {
       // For Python scripts, add permission-based allowed tools if provided (--allowedTools)
       if (
         isPython &&
+        !isAntigravity &&
         request.arguments?.allowedTools &&
         Array.isArray(request.arguments.allowedTools)
       ) {
@@ -886,6 +889,7 @@ export class ShellBackend implements Backend {
       // For Python scripts, add append allowed tools if provided (--appendAllowedTools)
       if (
         isPython &&
+        !isAntigravity &&
         request.arguments?.appendAllowedTools &&
         Array.isArray(request.arguments.appendAllowedTools)
       ) {
@@ -896,6 +900,7 @@ export class ShellBackend implements Backend {
       // For Python scripts, add disallowed tools if provided (--disallowedTools)
       if (
         isPython &&
+        !isAntigravity &&
         request.arguments?.disallowedTools &&
         Array.isArray(request.arguments.disallowedTools)
       ) {
@@ -909,7 +914,7 @@ export class ShellBackend implements Backend {
       }
 
       // For Python scripts, add thinking level if provided (--thinking LEVEL)
-      if (isPython && request.arguments?.thinking) {
+      if (isPython && !isAntigravity && request.arguments?.thinking) {
         args.push('--thinking', String(request.arguments.thinking));
       }
 
@@ -928,19 +933,35 @@ export class ShellBackend implements Backend {
         args.push('--continue');
       }
 
-      // For Pi subagent, explicitly pass --cd for working directory
-      if (isPython && subagentType === 'pi' && request.arguments?.project_path) {
+      const supportsLivePiUi = subagentType === 'pi' || isAntigravity;
+
+      // For Pi and Antigravity subagents, explicitly pass --cd for working directory
+      if (isPython && supportsLivePiUi && request.arguments?.project_path) {
         args.push('--cd', String(request.arguments.project_path));
       }
 
-      // For Pi subagent, forward live mode flag when requested
-      if (isPython && subagentType === 'pi' && request.arguments?.live === true) {
+      // For Pi and Antigravity subagents, forward live mode flag when requested
+      if (isPython && supportsLivePiUi && request.arguments?.live === true) {
         args.push('--live');
       }
 
-      // For Pi subagent, allow opening live TUI without initial prompt for continue flows.
-      if (isPython && subagentType === 'pi' && request.arguments?.liveInteractiveSession === true) {
+      // For Pi and Antigravity subagents, allow opening live TUI without initial prompt for continue flows.
+      if (isPython && supportsLivePiUi && request.arguments?.liveInteractiveSession === true) {
         args.push('--live-manual');
+      }
+
+      if (isPython && isAntigravity && request.arguments?.live === true && !env.YYLO_ANTIGRAVITY_PI_EXTENSION) {
+        const currentDir = path.dirname(fileURLToPath(import.meta.url));
+        const extensionCandidates = [
+          path.resolve(path.dirname(scriptPath), '..', 'extensions', 'pi', 'antigravity.js'),
+          path.resolve(currentDir, '..', 'templates', 'extensions', 'pi', 'antigravity.js'),
+          path.resolve(currentDir, '..', '..', 'templates', 'extensions', 'pi', 'antigravity.js'),
+          path.resolve(currentDir, 'templates', 'extensions', 'pi', 'antigravity.js'),
+        ];
+        const matchedExtension = extensionCandidates.find((candidate) => existsSync(candidate));
+        if (matchedExtension) {
+          env.YYLO_ANTIGRAVITY_PI_EXTENSION = matchedExtension;
+        }
       }
 
       // For Python scripts, pass verbose flag if verbose mode is enabled
@@ -970,17 +991,17 @@ export class ShellBackend implements Backend {
         );
       }
 
-      const isPiLiveMode = isPython && subagentType === 'pi' && request.arguments?.live === true;
-      const shouldAttachLiveTerminal = isPiLiveMode && process.stdout.isTTY === true;
-      if (isPython && subagentType === 'pi' && !isPiLiveMode) {
+      const isLiveUiMode = isPython && supportsLivePiUi && request.arguments?.live === true;
+      const shouldAttachLiveTerminal = isLiveUiMode && process.stdout.isTTY === true;
+      if (isPython && subagentType === 'pi' && !isLiveUiMode) {
         // Python stdout is an internal pipe, not the user's output destination.
         // Override inherited hints so redirected/nested runs cannot leak ANSI.
         env.JUNO_PI_OUTPUT_TTY = process.stdout.isTTY === true ? '1' : '0';
       }
 
-      if (this.config!.debug && isPiLiveMode) {
+      if (this.config!.debug && isLiveUiMode) {
         engineLogger.debug(
-          `Pi live mode stdio: ${shouldAttachLiveTerminal ? 'inherit (interactive TTY or stdout-tty fallback)' : 'pipe (headless/non-TTY)'}`,
+          `${subagentType} live mode stdio: ${shouldAttachLiveTerminal ? 'inherit (interactive TTY or stdout-tty fallback)' : 'pipe (headless/non-TTY)'}`,
         );
       }
 
@@ -1263,7 +1284,7 @@ export class ShellBackend implements Backend {
       // Apply timeout if configured. Pi live sessions are intentionally long-lived
       // interactive flows, so they should not be force-killed by backend timeout.
       const timeout = this.config!.timeout || 43200000; // 12 hours default for long-running operations
-      const disableTimeoutForPiLive = isPiLiveMode;
+      const disableTimeoutForPiLive = isLiveUiMode;
       const timer = disableTimeoutForPiLive
         ? null
         : setTimeout(() => {

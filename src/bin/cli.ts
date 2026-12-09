@@ -628,7 +628,7 @@ function setupContinueCommand(program: Command): void {
     .option('-s, --subagent <name>', 'Override subagent for this continue run')
     .option('--clone [prompt]', 'Pi only: fork the current shell continue-scope session, persist the cloned session id, and run an optional prompt')
     .option('-I, --interactive', 'Interactive mode for typing prompts')
-    .option('--live', 'Run Pi subagent in interactive live TUI mode (pi only)')
+    .option('--live', 'Run in interactive live Pi TUI mode (pi and antigravity)')
     .option('--thinking <level>', 'Override thinking level for this continue run')
     .action(async (promptArgs: string[], options, command) => {
       if (promptArgs.length > 0 && options.prompt === undefined) {
@@ -695,7 +695,7 @@ function setupCloneCommand(program: Command): void {
     .option('-s, --subagent <name>', 'Override subagent for the cloned run')
     .option('--name <branch>', 'Save the cloned session under a named branch (does not switch active branch)')
     .option('--from <branch>', 'Named source branch to clone from (default: main)')
-    .option('--live', 'Run Pi subagent in interactive live TUI mode (pi only)')
+    .option('--live', 'Run in interactive live Pi TUI mode (pi and antigravity)')
     .option('--thinking <level>', 'Override thinking level for the cloned run')
     .action(async (promptArgs: string[] | string | undefined, options, command) => {
       const parsedPromptArgs = Array.isArray(promptArgs)
@@ -874,7 +874,7 @@ ${chalk.blue.bold('Behavior:')}
     .option('-m, --model <name>', 'Override model for the switched-branch run')
     .option('-s, --subagent <name>', 'Override subagent for the switched-branch run')
     .option('-I, --interactive', 'Interactive mode for typing a prompt after switching')
-    .option('--live', 'Run Pi subagent in interactive live TUI mode (pi only)')
+    .option('--live', 'Run in interactive live Pi TUI mode (pi and antigravity)')
     .option('--thinking <level>', 'Override thinking level for the switched-branch run')
     .action(async (branchName: string, promptArgs: string[], options, command) => {
       if (promptArgs.length > 0 && options.prompt === undefined) {
@@ -1161,7 +1161,7 @@ function setupMainCommand(program: Command): void {
     .option('-w, --cwd <path>', 'Working directory')
     .option('-i, --max-iterations <number>', 'Maximum iterations (-1 for unlimited)', parseInt)
     .option('-I, --interactive', 'Interactive mode for typing prompts')
-    .option('--live', 'Run Pi subagent in interactive live TUI mode (pi only)')
+    .option('--live', 'Run in interactive live Pi TUI mode (pi and antigravity)')
     .option('-ip, --interactive-prompt', 'Launch interactive prompt editor')
     .action(async (promptArgs: string[], options, command) => {
       // Merge positional prompt args into options.prompt (if -p not already set)
@@ -1901,7 +1901,7 @@ function setupAliases(program: Command): void {
       .option('-r, --resume <sessionId>', 'Resume a conversation by session ID')
       .option('--continue', 'Continue the most recent conversation')
       .option('-I, --interactive', 'Interactive mode for typing prompts')
-      .option('--live', 'Run Pi subagent in interactive live TUI mode (pi only)')
+      .option('--live', 'Run in interactive live Pi TUI mode (pi and antigravity)')
       .addHelpText('after', help.helpText)
       .action(async (promptArgs: string[], options, command) => {
         // Merge positional prompt args into options.prompt (if -p not already set)

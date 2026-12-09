@@ -411,7 +411,7 @@ describe('Main Command', () => {
         expect(processExitSpy).toHaveBeenCalledWith(1);
       });
 
-      it('should reject --live for non-pi subagents with actionable validation guidance', async () => {
+      it('should reject --live for unsupported subagents with actionable validation guidance', async () => {
         const options = {
           subagent: 'claude',
           prompt: 'test prompt',
@@ -432,8 +432,9 @@ describe('Main Command', () => {
         const stderrOutput = (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls
           .flat()
           .join('\n');
-        expect(stderrOutput).toContain('--live is only supported with the pi subagent');
+        expect(stderrOutput).toContain('--live is only supported with the pi or antigravity subagents');
         expect(stderrOutput).toContain('Use: yylo pi --live');
+        expect(stderrOutput).toContain('yylo -s antigravity --live');
       });
 
       it('should accept --live for pi and forward live=true into execution request', async () => {
@@ -455,6 +456,31 @@ describe('Main Command', () => {
         expect(createExecutionRequest).toHaveBeenCalledWith(
           expect.objectContaining({
             subagent: 'pi',
+            live: true,
+          }),
+        );
+        expect(processExitSpy).toHaveBeenCalledWith(0);
+      });
+
+      it('should accept --live for antigravity and forward live=true into execution request', async () => {
+        const options = {
+          subagent: 'antigravity',
+          prompt: 'test prompt',
+          cwd: '/test',
+          maxIterations: 1,
+          interactive: false,
+          interactivePrompt: false,
+          live: true,
+          verbose: 0,
+          quiet: false,
+          logLevel: 'info',
+        } as MainCommandOptions & { live: boolean };
+
+        await mainCommandHandler([], options as MainCommandOptions, mockCommand);
+
+        expect(createExecutionRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            subagent: 'antigravity',
             live: true,
           }),
         );

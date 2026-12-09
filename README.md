@@ -173,16 +173,18 @@ For interactive work, install the Pi coding agent so `pi` is on PATH and start *
 
 ```bash
 ygl
+ygl -i 1 -f request.md --session-dir .yylo/pi-sessions --session-file session.txt
 yylo antigravity --pi-ui 'Walk me through this project'
 ygg 'Summarize the test suite' > summary.txt
 printf '%s\n' 'Explain the build' | yylo antigravity
 yy -s antigravity -p 'Review the current changes'
+yy -s antigravity --live -i 1 -p 'Review the current changes'
 yylo antigravity --help
 ```
 
-`ygg` expands to `yylo antigravity`. You can substitute `yy` for `yylo` in every example above. The direct command writes answer text to stdout and keeps ACP protocol messages out of the pipe. Unattended runs decline permission requests. Use `ygl` when a tool needs one-time approval. Antigravity’s own permissions still apply.
+`ygg` expands to `yylo antigravity` and `ygl` expands to `yylo antigravity --pi-ui`. You can substitute `yy` for `yylo` in every example above. The direct command writes answer text to stdout and keeps ACP protocol messages out of the pipe. Unattended runs decline permission requests. Use `ygl` when a tool needs one-time approval. Antigravity’s own permissions still apply.
 
-Use `-w` for the working directory, `-m` for an Antigravity model ID and `-f` for a prompt file. Save the ACP session ID with `--session-file id.txt` and reopen it with `-r "$(cat id.txt)"`. In Pi mode, `ygl --continue` opens the latest Pi conversation in that directory. Use `yy -s antigravity` for the standard YYLO execution options.
+Bare `ygl` stays open interactively. Passing a prompt, `-f`, `-p`, `-i`, or `--auto-exit` renders the live Pi TUI and exits automatically on non-aborted completion (matching `ypl`); pass `--no-auto-exit` to stay interactive after an initial prompt. Use `-w` for the working directory, `-m` for an Antigravity model ID, `--session-dir` for Pi JSONL transcripts, and `--session-file id.txt` to save the ACP session ID for `-r "$(cat id.txt)"`. In Pi mode, `ygl --continue` opens the latest Pi conversation in that directory. Use `yy -s antigravity` (with or without `--live`) for standard YYLO orchestration and structured capture output.
 
 ### Controlled iterations
 

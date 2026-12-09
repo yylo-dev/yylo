@@ -92,7 +92,7 @@ export interface MainCommandOptions extends GlobalCLIOptions {
   backend?: 'shell';
   /** Interactive mode for typing prompts */
   interactive?: boolean;
-  /** Run Pi subagent in interactive live TUI mode (pi-only) */
+  /** Run in interactive live Pi TUI mode (pi and antigravity) */
   live?: boolean;
   /** Launch interactive prompt editor */
   interactivePrompt?: boolean;

@@ -1,4 +1,5 @@
 // Pi resolves this compatibility import on both sides of its package rename.
+import { writeFileSync } from 'node:fs';
 import { createAssistantMessageEventStream } from '@mariozechner/pi-ai';
 import { Antigravity } from '../../services/antigravity-acp.mjs';
 
@@ -6,8 +7,98 @@ const provider = 'yylo-antigravity';
 const entryType = 'yylo-antigravity-session';
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
+function parseDelayMs(rawValue, fallback) {
+  if (rawValue === undefined || rawValue === '') return fallback;
+  const parsed = Number(rawValue);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function extractTextFromMessages(messages) {
+  if (!Array.isArray(messages)) return '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg || msg.role !== 'assistant') continue;
+    if (typeof msg.content === 'string') return msg.content;
+    if (Array.isArray(msg.content)) {
+      const text = msg.content
+        .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text)
+        .join('');
+      if (text) return text;
+    }
+    if (typeof msg.errorMessage === 'string' && msg.errorMessage) return msg.errorMessage;
+  }
+  return '';
+}
+
+function extractLatestAssistantStopReason(messages) {
+  if (!Array.isArray(messages)) return undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg || msg.role !== 'assistant') continue;
+    return typeof msg.stopReason === 'string' && msg.stopReason ? msg.stopReason : undefined;
+  }
+  return undefined;
+}
+
+function writeCapturePayload(capturePath, payload) {
+  if (!capturePath) return;
+  try {
+    writeFileSync(capturePath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Keep shutdown and interactive behavior even if capture writing fails.
+  }
+}
+
 export default function antigravity(pi) {
   let ctx, client, session, input;
+  let completed = false;
+  let pendingShutdownTimer;
+
+  const isAutoExitEnabled = () =>
+    /^(1|true)$/i.test((process.env.YYLO_ANTIGRAVITY_AUTO_EXIT || '').trim());
+  const getCapturePath = () => (process.env.YYLO_ANTIGRAVITY_CAPTURE_FILE || '').trim();
+
+  function clearPendingShutdown() {
+    if (pendingShutdownTimer !== undefined) {
+      clearTimeout(pendingShutdownTimer);
+      pendingShutdownTimer = undefined;
+    }
+  }
+
+  function buildCapturePayload(event) {
+    const messages = Array.isArray(event?.messages) ? event.messages : [];
+    const stopReason = extractLatestAssistantStopReason(messages);
+    const resultText = extractTextFromMessages(messages);
+    const isError = stopReason === 'error';
+    const resolvedResult = isError ? resultText || 'Request error' : resultText;
+    const resolvedSessionId =
+      (typeof session === 'string' && session.trim() ? session.trim() : undefined) ||
+      (typeof process.env.YYLO_ANTIGRAVITY_SESSION === 'string' &&
+      process.env.YYLO_ANTIGRAVITY_SESSION.trim()
+        ? process.env.YYLO_ANTIGRAVITY_SESSION.trim()
+        : undefined);
+    const payload = {
+      type: 'result',
+      subtype: isError ? 'error' : 'success',
+      is_error: isError,
+      result: resolvedResult,
+      sub_agent_response: event,
+    };
+    if (isError) payload.error = resolvedResult;
+    if (resolvedSessionId) payload.session_id = resolvedSessionId;
+    return payload;
+  }
+
+  async function finalizeAndShutdown(event, context) {
+    try {
+      const capturePath = getCapturePath();
+      if (capturePath) writeCapturePayload(capturePath, buildCapturePayload(event));
+    } finally {
+      await context?.shutdown?.();
+    }
+  }
+
   pi.on('session_start', (_event, context) => {
     ctx = context;
     session =
@@ -16,10 +107,54 @@ export default function antigravity(pi) {
         .getBranch()
         .findLast((entry) => entry.type === 'custom' && entry.customType === entryType)?.data
         ?.sessionId;
+    const capturePath = getCapturePath();
+    if (capturePath && typeof session === 'string' && session.trim()) {
+      writeCapturePayload(capturePath, {
+        type: 'result',
+        subtype: 'session',
+        is_error: false,
+        session_id: session.trim(),
+      });
+    }
   });
   pi.on('session_shutdown', () => {
+    clearPendingShutdown();
     client?.close();
     client = input = undefined;
+  });
+  pi.on('agent_start', () => {
+    clearPendingShutdown();
+  });
+  pi.on('agent_end', (event, context) => {
+    const messages = Array.isArray(event?.messages) ? event.messages : [];
+    const stopReason = extractLatestAssistantStopReason(messages);
+    const capturePath = getCapturePath();
+
+    if (!isAutoExitEnabled()) {
+      if (capturePath && stopReason !== 'aborted') {
+        writeCapturePayload(capturePath, buildCapturePayload(event));
+      }
+      return;
+    }
+
+    if (completed || stopReason === 'aborted') return;
+
+    clearPendingShutdown();
+    const defaultDelayMs = parseDelayMs(
+      process.env.YYLO_ANTIGRAVITY_SHUTDOWN_DELAY_MS ?? process.env.PI_LIVE_SHUTDOWN_DELAY_MS,
+      250,
+    );
+    const delayMs =
+      stopReason === 'error'
+        ? parseDelayMs(process.env.YYLO_ANTIGRAVITY_ERROR_SHUTDOWN_DELAY_MS, defaultDelayMs)
+        : defaultDelayMs;
+
+    pendingShutdownTimer = setTimeout(() => {
+      pendingShutdownTimer = undefined;
+      if (completed) return;
+      completed = true;
+      void finalizeAndShutdown(event, context || ctx);
+    }, delayMs);
   });
   // Consume each fresh input once. Never serialize Pi's transcript, tools, system
   // instructions, compaction summaries or automatic retries into an ACP prompt.
@@ -49,6 +184,15 @@ export default function antigravity(pi) {
           pi.appendEntry(entryType, { sessionId });
         }
         session = sessionId;
+        const capturePath = getCapturePath();
+        if (capturePath && typeof sessionId === 'string' && sessionId.trim()) {
+          writeCapturePayload(capturePath, {
+            type: 'result',
+            subtype: 'session',
+            is_error: false,
+            session_id: sessionId.trim(),
+          });
+        }
       },
       diagnostic(message) {
         if (ctx.hasUI)

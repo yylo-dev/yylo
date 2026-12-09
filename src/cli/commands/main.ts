@@ -1002,7 +1002,7 @@ class PromptProcessor {
   private shouldOpenLiveContinueSessionWithoutPrompt(): boolean {
     return (
       this.options.continueFromLatest === true &&
-      this.options.subagent === 'pi' &&
+      (this.options.subagent === 'pi' || this.options.subagent === 'antigravity') &&
       this.options.live === true &&
       !this.options.promptFile &&
       this.options.prompt !== true &&
@@ -1976,11 +1976,12 @@ export async function mainCommandHandler(
       ]);
     }
 
-    // Validate --live usage (pi-only)
-    if (options.live && options.subagent !== 'pi') {
-      throw new ValidationError('--live is only supported with the pi subagent', [
+    // Validate --live usage (pi and antigravity only)
+    if (options.live && options.subagent !== 'pi' && options.subagent !== 'antigravity') {
+      throw new ValidationError('--live is only supported with the pi or antigravity subagents', [
         'Use: yylo pi --live -p "your prompt"',
-        'Remove --live for non-pi subagents',
+        'Or:  yylo -s antigravity --live -p "your prompt"',
+        'Remove --live for unsupported subagents',
       ]);
     }
 
@@ -2041,7 +2042,7 @@ export async function mainCommandHandler(
 
     const liveInteractiveSession =
       options.continueFromLatest === true &&
-      options.subagent === 'pi' &&
+      (options.subagent === 'pi' || options.subagent === 'antigravity') &&
       options.live === true &&
       instruction.length === 0 &&
       typeof options.resume === 'string' &&

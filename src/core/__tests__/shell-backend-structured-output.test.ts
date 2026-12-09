@@ -2250,4 +2250,86 @@ for line in sys.stdin:
   expect(JSON.parse(response.content)).toMatchObject({
     result: instruction, session_id: 'existing', is_error: false,
   });
+
+  // Compatibility: --thinking, --additional-args, and --tools must not break antigravity.py
+  const withExtraFlags = await backend.execute({
+    toolName: 'antigravity_subagent',
+    arguments: {
+      instruction: 'flag compatibility check',
+      project_path: root,
+      resume: 'existing',
+      model: 'auto',
+      thinking: 'high',
+      additionalArgs: '--no-prompt-templates',
+      tools: ['Read'],
+    },
+    timeout: 10000,
+    priority: 'normal',
+    metadata: { sessionId: 'test', iterationNumber: 2 },
+  });
+  expect(JSON.parse(withExtraFlags.content)).toMatchObject({
+    result: 'flag compatibility check',
+    session_id: 'existing',
+    is_error: false,
+  });
+
+  // Live mode: routes through antigravity.py --live -> pi with auto-exit and capture receipt
+  const fakePi = path.join(root, 'pi');
+  const liveArgsLog = path.join(root, 'live-pi-args.json');
+  await fs.writeFile(
+    fakePi,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(liveArgsLog)}, JSON.stringify({
+  args: process.argv.slice(2),
+  autoExit: process.env.YYLO_ANTIGRAVITY_AUTO_EXIT ?? null,
+  piExt: process.env.YYLO_ANTIGRAVITY_PI_EXTENSION ?? null,
+}));
+if (process.env.YYLO_ANTIGRAVITY_CAPTURE_FILE) {
+  fs.writeFileSync(process.env.YYLO_ANTIGRAVITY_CAPTURE_FILE, JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'LIVE_ANTIGRAVITY_OK',
+    session_id: 'acp-live-session',
+  }));
+}
+`,
+    { mode: 0o755 },
+  );
+  const liveBackend = new ShellBackend();
+  liveBackend.configure({
+    workingDirectory: root,
+    servicesPath: path.resolve('src/templates/services'),
+    environment: {
+      PATH: `${root}:${process.env.PATH || ''}`,
+      YYLO_ANTIGRAVITY_BIN: bin,
+    },
+  });
+  await liveBackend.initialize();
+  const liveResponse = await liveBackend.execute({
+    toolName: 'antigravity_subagent',
+    arguments: {
+      instruction: 'run live',
+      project_path: root,
+      model: 'gemini-4-neon-high',
+      live: true,
+      thinking: 'high',
+      additionalArgs: '--session-dir custom-pi-sessions',
+    },
+    timeout: 10000,
+    priority: 'normal',
+    metadata: { sessionId: 'test', iterationNumber: 1 },
+  });
+  expect(JSON.parse(liveResponse.content)).toMatchObject({
+    result: 'LIVE_ANTIGRAVITY_OK',
+    session_id: 'acp-live-session',
+    is_error: false,
+  });
+  const liveObserved = JSON.parse(await fs.readFile(liveArgsLog, 'utf8'));
+  expect(liveObserved.autoExit).toBe('1');
+  expect(liveObserved.piExt).toContain('extensions/pi/antigravity.js');
+  expect(liveObserved.args).toContain('--session-dir');
+  expect(liveObserved.args).toContain('custom-pi-sessions');
+  expect(liveObserved.args.slice(-2)).toEqual(['--', 'run live']);
 });
