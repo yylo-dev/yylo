@@ -75,6 +75,15 @@ authenticated HTTP long polling. Closing a tab leaves the agent running.
 Reopen the chat to see saved output and outstanding decisions. Scrolling back
 can pause live display. Use the history controls to return to the latest page.
 
+## Project shortcuts
+
+Choosing a project or conversation moves that project to the top across devices
+using this server. Background replies do not change project order. The **+**
+beside a project opens a draft with its last agent and mode, including full
+shell if previously selected. Check the composer before sending. Use the global
+new conversation button to change mode. Recent chat times show elapsed time
+for seven days. Hover over a time for the exact local date and time.
+
 ## History and recovery
 
 - **Saved or disconnected.** Sending a new prompt attempts to resume or load
@@ -83,7 +92,14 @@ can pause live display. Use the history controls to return to the latest page.
   YYLO never resends an interrupted prompt automatically.
 - **Too many live agents.** Use **Close idle agent** in session details.
   History stays available. The server allows 32 live native chats and releases
-  agents after 30 idle minutes. A turn times out after two hours.
+  agents after 10 idle minutes following a completed turn or model discovery.
+  Set `YYLO_WEB_ACP_IDLE_SECONDS` on the server to an integer from 0 to 86400
+  (0 releases immediately). Viewing history does not extend the timer.
+  On POSIX the server signals the agent process group, escalating after 1.5
+  seconds. Independently detached processes can survive. Sleeping chats retain
+  the provider session ID and last advertised models. Sending wakes the agent
+  through its advertised restore method and checks the model again. Providers
+  without restore need a new chat. A running turn times out after two hours.
 - **Missing executable or failed request.** Check the server environment,
   project access, backend sign-in and model availability. Run the backend
   directly in a trusted folder to diagnose provider errors.

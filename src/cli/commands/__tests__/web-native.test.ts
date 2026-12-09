@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi } from 'vitest';
 import { Transcript, type EventRow } from '../web-native-render.js';
-import { connect } from '../web-native.js';
+import { connect, relativeTime } from '../web-native.js';
 import { page } from '../web-page.js';
 
 const msg = (seq: number, text: string, type = 'assistant'): EventRow => ({
@@ -161,4 +161,17 @@ describe('native web rendering', () => {
     expect(document.getElementById('permissions')!.textContent).toBe('');
     expect((api.mock.calls[0] as unknown as [string, unknown, AbortSignal])[2].aborted).toBe(true);
   });
+});
+
+it('uses elapsed time until exactly seven days', () => {
+  const t = Date.UTC(2020, 5, 3, 12);
+  for (const [age, label] of [
+    [-1, 'just now'],
+    [10 * 60000, '10min ago'],
+    [3600000, '1h ago'],
+    [2 * 86400000, '2d ago'],
+    [7 * 86400000 - 1, '6d ago'],
+  ] as const)
+    expect(relativeTime(t, t + age)).toBe(label);
+  expect(relativeTime(t, t + 7 * 86400000)).toContain('2020');
 });

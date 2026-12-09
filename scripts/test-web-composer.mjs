@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,7 +14,7 @@ const socket = createServer().listen(0, '127.0.0.1');
 await once(socket, 'listening');
 const port = socket.address().port;
 await new Promise((resolve) => socket.close(resolve));
-const home = mkdtempSync(join(tmpdir(), 'yy-web-composer-'));
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'yy-web-composer-')));
 const fixture = resolve('scripts/test-support/web-acp-agent.mjs');
 // A multi-project listener must never bootstrap or absorb the launch project's environment.
 const launch = join(home, 'launch');
@@ -30,6 +30,7 @@ const child = spawn(resolve('dist/bin/yylo.sh'), ['--quiet', 'web', 'serve'], {
     TMUX_TMPDIR: home,
     YYLO_WEB_PORT: String(port),
     YYLO_WEB_HOME: home,
+    YYLO_WEB_ACP_IDLE_SECONDS: '2',
     YYLO_PI_ACP_BIN: fixture,
     YYLO_ANTIGRAVITY_BIN: fixture,
   },
@@ -69,6 +70,9 @@ try {
   await page.fill('#name', 'Example project');
   await page.fill('#folder', home);
   await page.locator('#projectForm button.primary').click();
+  await page.waitForFunction(
+    () => document.querySelector('#projects').selectedOptions[0]?.textContent === 'Example project',
+  );
   await page.selectOption('#nativeAgent', 'antigravity');
   await page.click('#start');
   const prompt = page.locator('#prompt');
@@ -101,6 +105,9 @@ try {
     assert.equal(await page.locator('#nativeModel option[value=project]').count(), 0);
     assert.equal(requests.filter((r) => r.op === 'send').length, 0);
     await page.selectOption('#nativeModel', 'b');
+    await page.waitForFunction(() =>
+      document.querySelector('#status').textContent.includes('Sleeping'),
+    );
     await page.reload();
     await page.waitForSelector('#nativeModel:enabled');
     assert.equal(await page.inputValue('#nativeModel'), 'b');
@@ -158,6 +165,50 @@ try {
     await prompt.fill('desktop shortcut');
     await prompt.press('Enter');
     await page.locator('.user').filter({ hasText: 'desktop shortcut' }).waitFor();
+    assert.equal(requests.filter((r) => r.op === 'send').length, 3);
+    await page.waitForFunction(() =>
+      document.querySelector('#status').textContent.includes('Sleeping'),
+    );
+    assert.equal(await page.locator('#nativeModel').inputValue(), 'b');
+    if (!(await page.locator('#side').isVisible())) await page.click('#browse');
+    const time = page.locator('nav time').first();
+    assert.match(await time.innerText(), /ago|just now/);
+    assert.ok(await time.getAttribute('title'));
+    const quick = (name) => page.locator('.quick[title*="' + name + '"]');
+    await quick('Example project').click();
+    assert.equal(await page.locator('#setup').isVisible(), false);
+    assert.match(await page.locator('#target').innerText(), /Antigravity/);
+    await prompt.fill('isolated draft');
+    const saved = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api') &&
+        r.request().postDataJSON().op === 'choose' &&
+        r.request().postDataJSON().folder === launch,
+    );
+    await quick('launch').click();
+    assert.ok((await saved).ok());
+    assert.equal(await prompt.inputValue(), '');
+    assert.match(await page.locator('#target').innerText(), /Pi/);
+    await quick('Example project').click();
+    assert.equal(await prompt.inputValue(), 'isolated draft');
+    const selected = page.waitForResponse(
+      (r) =>
+        r.url().endsWith('/api') &&
+        r.request().postDataJSON().op === 'choose' &&
+        r.request().postDataJSON().folder === launch,
+    );
+    await quick('launch').click();
+    await selected;
+    await page.reload();
+    await page.locator('.quick').first().waitFor();
+    assert.match(await page.locator('.quick').first().getAttribute('title'), /launch/);
+    await page.click('#newChat');
+    await page.selectOption('#mode', 'advanced');
+    await page.click('#start');
+    await quick('Example project').click();
+    await quick('launch').click();
+    assert.match(await page.locator('#target').innerText(), /Shell/);
+    assert.match(await page.locator('#status').innerText(), /Full shell/);
     assert.equal(requests.filter((r) => r.op === 'send').length, 3);
   }
   assert.deepEqual(errors, []);

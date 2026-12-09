@@ -7,7 +7,12 @@ import type { Chat, Store } from './web-store.js';
 export class NativeChats {
   private live = new Map<string, NativeSession>();
   readonly journal: Journal;
+  private readonly idleMs: number;
   constructor(private store: Store) {
+    const seconds = process.env.YYLO_WEB_ACP_IDLE_SECONDS ?? '600';
+    if (!/^\d+$/.test(seconds) || Number(seconds) > 86400)
+      throw Error('YYLO_WEB_ACP_IDLE_SECONDS must be an integer from 0 to 86400');
+    this.idleMs = Number(seconds) * 1000;
     this.journal = new Journal(store);
     // Interrupted turns are history only. Never reissue a prompt on restart.
     for (const row of store.db
@@ -66,6 +71,7 @@ export class NativeChats {
           this.store,
           this.journal,
           () => this.live.delete(id),
+          this.idleMs,
         );
       this.live.set(id, s);
       if (prepare) s.prepare();
@@ -99,14 +105,17 @@ export class NativeChats {
     }
     if (b.seen !== 'no' && !signal?.aborted) this.store.seen(id, true);
     const current = this.live.get(id);
+    const saved = current?.chat ?? this.store.get(id) ?? record;
     return {
       ...page,
       busy: !!current?.busy,
       preparing: !!current?.preparing,
       offline: !current,
       permissions: current?.permissions ?? [],
-      models: current?.models ?? [],
-      model: current?.chat.model ?? record.model,
+      sleeping: !!saved.sleeping,
+      canResume: saved.sleeping?.canResume,
+      models: current?.models ?? saved.sleeping?.models ?? [],
+      model: saved.model,
     };
   }
 }

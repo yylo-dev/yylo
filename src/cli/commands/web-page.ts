@@ -155,6 +155,9 @@ export const page = String.raw`<!doctype html>
         width: 100%;
         padding: 7px 12px;
       }
+      .project-row { position:relative; }
+      .project-row summary { padding-right:44px; min-height:42px; }
+      nav .quick { position:absolute; top:0; right:0; width:40px; height:40px; text-align:center; padding:0; font-size:20px; color:var(--accent); }
       nav small {
         display: block;
       }
@@ -590,6 +593,7 @@ export const page = String.raw`<!doctype html>
         disconnect = null,
         nativeStatus = '',
         offline = false,
+        sleeping = false,
         preparing = false,
         connecting = false,
         fork = false,
@@ -622,7 +626,10 @@ export const page = String.raw`<!doctype html>
       }
       mobile.onchange = () => side(!mobile.matches);
       side(!mobile.matches);
-      $('browse').onclick = () => side($('side').hidden);
+      $('browse').onclick = () => {
+        side($('side').hidden);
+        if (!$('side').hidden) list().catch(error);
+      };
       $('close').onclick = $('shade').onclick = () => side(false);
       document
         .querySelectorAll('[data-close]')
@@ -698,30 +705,46 @@ export const page = String.raw`<!doctype html>
             if (d.isConnected && !$('search').value)
               d.open ? collapsed.delete(p.folder) : collapsed.add(p.folder);
           };
-          const add = node('button', '＋ New here', 'muted');
-          add.onclick = () => setup(p.folder);
-          d.append(add);
+          const pref = defaults(p.folder);
+          const add = node('button', '＋', 'quick');
+          add.title = 'New chat in ' + p.name + ' · ' + pref.agent + (pref.transport === 'acp' ? ' · ACP' : '');
+          add.setAttribute('aria-label',add.title);
+          add.onclick = () => { select(null,pref); input.focus(); };
+          s.onclick = () => {
+            if (!d.open) { collapsed.delete(p.folder); remember(pref); }
+          };
           for (const x of rows) {
             const b = node('button', '', x.id === current?.id ? 'active' : '');
+            const date=new Date(x.updated), time=node('time',YYNative.relativeTime(x.updated));
+            time.dateTime=date.toISOString();
+            time.title=date.toLocaleString();
+            time.setAttribute('aria-label',time.textContent+', '+time.title);
+            const meta=node('small',x.agent+(x.transport==='acp'?' · ACP':'')+' · ');
+            meta.append(time);
             b.append(
               node('div', (x.unread ? '●  ' : '') + x.title, 'clip'),
-              node('small', x.agent + (x.transport === 'acp' ? ' · ACP' : '') + ' · ' + new Date(x.updated).toLocaleDateString()),
+              meta,
             );
             b.title = x.title;
             b.onclick = () => select(x);
             d.append(b);
           }
-          nav.append(d);
+          const row=node('div','','project-row');
+          row.append(d,add);
+          nav.append(row);
         }
         nav.scrollTop = scroll;
       }
       async function list(scan = false) {
+        await choosing;
         const seq = ++query,
           j = await api('list', { q: $('search').value, scan: scan ? 'yes' : 'no' });
         if (seq !== query) return;
         projects = j.projects;
         items = j.items;
         folder ||= projects[0]?.folder || j.folder;
+        if (!projects.some(p=>p.folder===j.folder))
+          projects.push({folder:j.folder,name:j.folder.split('/').pop()||j.folder});
         if (!projects.some((p) => p.folder === folder))
           projects.push({ folder, name: folder.split('/').pop() || folder });
         current = items.find((x) => x.id === current?.id) || current;
@@ -747,25 +770,44 @@ export const page = String.raw`<!doctype html>
             : connecting ? 'Connecting…' : native ? nativeStatus || (current ? 'Loading…' : 'Agent default')
             : busy && agent !== 'shell'
               ? 'Working…'
-              : '';
+              : agent==='shell' ? 'Full shell access' : '';
         $('status').title = $('status').textContent;
-        $('prepare').hidden = !native || (!!current && !offline);
+        $('prepare').hidden = !native || (!!current && (!offline || sleeping));
         $('prepare').disabled = busy || sending || connecting;
         $('stop').textContent = preparing ? 'Cancel' : 'Stop';
         $('stop').hidden = !busy;
         $('disconnect').hidden = !native || !current || busy || offline || !nativeStatus;
         $('send').disabled = connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
       }
+      function defaults(f) {
+        const p=projects.find(p=>p.folder===f);
+        return {folder:f,agent:p?.agent||'pi',transport:p?.transport||'acp'};
+      }
+      let choosing=Promise.resolve();
+      function remember(pref, redraw = true) {
+        const {folder,agent,transport}=pref;
+        const project=projects.find(p=>p.folder===folder);
+        if (!project) return;
+        query++;
+        projects=[{...project,agent,transport},...projects.filter(p=>p!==project)];
+        if (redraw) render();
+        $('items').scrollTop=0;
+        choosing=choosing.then(()=>api('choose',{folder,agent,transport})).catch(error);
+      }
       function setup(f) {
         $('projects').replaceChildren(...projects.map((p) => new Option(p.name, p.folder)));
         $('projects').value = f;
-        $('mode').value = native ? 'acp' : 'simple';
+        $('projects').onchange();
+        $('setup').showModal();
+      }
+      $('projects').onchange = () => {
+        const {agent,transport}=defaults($('projects').value);
+        $('mode').value = transport==='acp' ? 'acp' : agent==='shell' ? 'advanced' : 'simple';
         $('nativeAgent').value = agent === 'antigravity' ? agent : 'pi';
         $('nativeAgent').onchange();
         $('agent').value = agent === 'shell' || agent === 'antigravity' ? 'pi' : agent;
         $('mode').onchange();
-        $('setup').showModal();
-      }
+      };
       $('nativeAgent').onchange = () => {
         $('requirements').textContent = $('nativeAgent').value === 'pi'
           ? 'Requires pi-acp and a signed-in Pi installation.'
@@ -778,11 +820,11 @@ export const page = String.raw`<!doctype html>
       };
       $('newTop').onclick = $('newChat').onclick = $('choose').onclick = () => setup(folder);
       $('start').onclick = () => {
-        folder = $('projects').value;
-        native = $('mode').value === 'acp';
-        agent = native ? $('nativeAgent').value : $('mode').value === 'advanced' ? 'shell' : $('agent').value;
+        const folder = $('projects').value;
+        const native = $('mode').value === 'acp';
+        const agent = native ? $('nativeAgent').value : $('mode').value === 'advanced' ? 'shell' : $('agent').value;
         $('setup').close();
-        select(null);
+        select(null,{folder,agent,transport:native?'acp':'legacy'});
         input.focus();
       };
       function edit(existing) {
@@ -858,15 +900,20 @@ export const page = String.raw`<!doctype html>
         input.style.height = input.scrollHeight + 'px';
       }
       input.oninput = resize;
-      function select(x) {
-        drafts.set(current?.id || '', input.value);
+      const draftKey=()=>current?.id||JSON.stringify([folder,agent,native]);
+      function select(x,pref=x||defaults(folder),chosen=true) {
+        drafts.set(draftKey(),input.value);
+        folder=pref.folder;
+        agent=pref.agent;
+        native=pref.transport==='acp';
+        if (chosen) remember(pref, false);
         revision++;
         disconnect?.();
         disconnect = null;
         nativeStatus = '';
         if (preparing && current && current.id !== x?.id)
           api('stop',{id:current.id,setupOnly:true}).catch(error);
-        preparing = offline = false;
+        preparing = offline = sleeping = false;
         current = x;
         fork = busy = false;
         previous = '';
@@ -874,20 +921,18 @@ export const page = String.raw`<!doctype html>
         $('messages').replaceChildren();
         $('empty').hidden = !!x;
         if (x) {
-          folder = x.folder;
-          agent = x.agent;
-          native = x.transport === 'acp';
           x.unread = 0;
           localStorage.last = x.id;
         } else delete localStorage.last;
-        input.value = drafts.get(x?.id || '') || '';
+        input.value = drafts.get(draftKey()) || '';
         resize();
         $('bar').classList.remove('away');
         if (mobile.matches) side(false);
         labels();
         render();
         if (native && x) {
-          disconnect = YYNative.connect(x.id, agent, api, (working, status, closed, opening) => {
+          disconnect = YYNative.connect(x.id, agent, api, (working, status, closed, opening, asleep) => {
+            sleeping = asleep;
             preparing = opening;
             busy = working;
             nativeStatus = status;
@@ -955,10 +1000,10 @@ export const page = String.raw`<!doctype html>
           }
           const chat = items.find(x=>x.id===j.id);
           if (!chat) throw Error('Open the new chat from the project list.');
-          const draft = input.value;
+          const draft = input.value, key=draftKey();
           select(chat);
           if (!current || !draft) return;
-          drafts.delete('');
+          drafts.delete(key);
           input.value = draft;
           resize();
           input.focus();
@@ -1023,7 +1068,7 @@ export const page = String.raw`<!doctype html>
         await list(true);
         $('login').hidden = true;
         $('app').hidden = false;
-        select(items.find((x) => x.id === localStorage.last) || null);
+        select(items.find((x) => x.id === localStorage.last) || null,undefined,false);
       }
       $('login').onsubmit = (e) => {
         e.preventDefault();

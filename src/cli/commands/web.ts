@@ -181,6 +181,27 @@ function piFiles() {
   return rows;
 }
 function dispatch(b: Record<string, string>, signal: AbortSignal) {
+  if (b.op === 'choose') {
+    const { folder, agent, transport } = b;
+    const valid =
+      transport === 'acp'
+        ? ['pi', 'antigravity']
+        : transport === 'legacy'
+          ? ['pi', 'claude', 'codex', 'gemini', 'cursor', 'shell']
+          : [];
+    if (
+      !folder ||
+      !agent ||
+      !transport ||
+      !valid.includes(agent) ||
+      (folder !== process.cwd() &&
+        !store.db.prepare('SELECT 1 FROM projects WHERE folder=?').get(folder))
+    )
+      throw Error('Unknown project or agent');
+    store.project(folder, path.basename(folder) || folder, false);
+    store.choose(folder, agent, transport);
+    return {};
+  }
   if (b.op === 'project') {
     const folder = fs.realpathSync(b.folder || '');
     if (!fs.statSync(folder).isDirectory() || !b.name?.trim())
@@ -308,9 +329,9 @@ function dispatch(b: Record<string, string>, signal: AbortSignal) {
 // The published CLI ships the standalone browser bundle alongside its entry point.
 // Source-mode development builds the same entry once, without runtime CDN access.
 async function browserAsset() {
-  const dir = typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
-  if (path.basename(dir) !== 'commands')
-    return fs.readFileSync(path.join(dir, 'web-native.js'));
+  const dir =
+    typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+  if (path.basename(dir) !== 'commands') return fs.readFileSync(path.join(dir, 'web-native.js'));
   const { build } = await import('esbuild');
   const result = await build({
     entryPoints: [path.join(dir, 'web-native.ts')],

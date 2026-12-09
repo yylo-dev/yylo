@@ -12,6 +12,8 @@ type Page = {
   more: boolean;
   busy: boolean;
   preparing?: boolean;
+  sleeping?: boolean;
+  canResume?: boolean;
   offline: boolean;
   permissions: Permission[];
   models: { id: string; name: string }[];
@@ -23,7 +25,13 @@ export function connect(
   id: string,
   agent: string,
   api: Api,
-  update: (busy: boolean, status: string, offline: boolean, preparing: boolean) => void,
+  update: (
+    busy: boolean,
+    status: string,
+    offline: boolean,
+    preparing: boolean,
+    sleeping?: boolean,
+  ) => void,
 ) {
   const lifetime = new AbortController(),
     signal = lifetime.signal;
@@ -61,12 +69,18 @@ export function connect(
       const heading = p.preparing
         ? 'Connecting to ' + agent + '…'
         : p.offline
-          ? 'Session saved'
+          ? p.sleeping
+            ? 'Agent sleeping'
+            : 'Session saved'
           : 'Ready to chat';
       const hint = p.preparing
         ? 'Waiting for the agent to report its models.'
         : p.offline
-          ? 'Reconnect to see available models.'
+          ? p.sleeping
+            ? p.canResume
+              ? 'Send a message to resume this session.'
+              : 'This agent does not advertise session restore.'
+            : 'Reconnect to see available models.'
           : p.models.length
             ? 'Choose a model below or send with the current one.'
             : 'This agent uses its configured model.';
@@ -81,14 +95,19 @@ export function connect(
         : p.permissions.length
           ? 'Approval needed'
           : offline
-            ? 'Saved · send to try resume'
+            ? p.sleeping
+              ? p.canResume
+                ? 'Sleeping · send to resume'
+                : 'Sleeping · restore unavailable'
+              : 'Saved · send to try resume'
             : active
               ? 'Working…'
               : 'Ready',
       offline,
       !!p.preparing,
+      !!p.sleeping,
     );
-    const choices = JSON.stringify([p.models, p.model, p.offline, p.preparing]);
+    const choices = JSON.stringify([p.models, p.model, p.offline, p.preparing, p.sleeping]);
     if (choices !== modelKey) {
       modelKey = choices;
       const options = p.models.map((m) => {
@@ -108,7 +127,7 @@ export function connect(
       model.title = p.models.length
         ? 'Next model · ' + model.options[model.selectedIndex]?.textContent
         : 'This agent did not offer model choices';
-      model.parentElement!.hidden = p.offline || !!p.preparing;
+      model.parentElement!.hidden = (p.offline && !p.sleeping) || !!p.preparing;
     }
     model.disabled = active || !p.models.length;
     const key = JSON.stringify(p.permissions);
@@ -243,4 +262,17 @@ export function connect(
     older.disabled = newer.disabled = false;
     older.onclick = newer.onclick = latest.onclick = null;
   };
+}
+
+export function relativeTime(ms: number, now = Date.now()) {
+  const age = Math.max(0, now - ms);
+  if (age < 60000) return 'just now';
+  if (age < 3600000) return Math.floor(age / 60000) + 'min ago';
+  if (age < 86400000) return Math.floor(age / 3600000) + 'h ago';
+  if (age < 7 * 86400000) return Math.floor(age / 86400000) + 'd ago';
+  return new Date(ms).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }

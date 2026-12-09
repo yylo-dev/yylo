@@ -277,3 +277,92 @@ describe('native web sessions', () => {
     }
   }, 12000);
 });
+
+it('persists choice order and agent independently of background activity and search', () => {
+  store.project('/second', 'AAA');
+  store.choose('/second', 'shell', 'legacy');
+  store.choose(home, 'antigravity', 'acp');
+  store.save({
+    id: 'other',
+    folder: '/second',
+    title: 'reply',
+    agent: 'pi',
+    pane: '',
+    history: '',
+  });
+  expect(new Store(home).list('missing').projects).toEqual([
+    { folder: home, name: 'Test', agent: 'antigravity', transport: 'acp' },
+    { folder: '/second', name: 'AAA', agent: 'shell', transport: 'legacy' },
+  ]);
+});
+it.each(['-1', '1.5', '86401', 'NaN'])('rejects invalid grace %s', (value) => {
+  vi.stubEnv('YYLO_WEB_ACP_IDLE_SECONDS', value);
+  expect(() => new NativeChats(store)).toThrow(/IDLE_SECONDS/);
+});
+it.each(['pi', 'antigravity'])(
+  'sleeps after discovery and turns, restores %s without replay',
+  async (agent) => {
+    vi.stubEnv('YYLO_WEB_ACP_IDLE_SECONDS', '0');
+    const log = join(home, 'methods');
+    vi.stubEnv('YY_TEST_METHOD_LOG', log);
+    server = new NativeChats(store);
+    const { id } = (await server.dispatch({ op: 'prepare', folder: home, agent })) as {
+      id: string;
+    };
+    const sleeping = await until(id, (p) => p.sleeping);
+    expect(sleeping).toMatchObject({
+      offline: true,
+      canResume: true,
+      models: [{ id: 'a' }, { id: 'b' }],
+    });
+    const remote = store.get(id)?.remoteId;
+    await call('send', id, { prompt: 'first', model: 'b' });
+    await until(id, (p) => p.sleeping);
+    await call('send', id, { prompt: 'second' });
+    const page = await until(id, (p) => p.sleeping);
+    expect(page.model).toBe('b');
+    expect(store.get(id)?.remoteId).toBe(remote);
+    expect(JSON.stringify(page)).not.toContain('REPLAY');
+    const methods = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((m) => /^session\/(new|resume|load|prompt)$/.test(m));
+    const restore = agent === 'pi' ? 'session/load' : 'session/resume';
+    expect(methods).toEqual(['session/new', restore, 'session/prompt', restore, 'session/prompt']);
+  },
+);
+it.skipIf(process.platform === 'win32')(
+  'releases the idle process group including stubborn descendants',
+  async () => {
+    vi.stubEnv('YYLO_WEB_ACP_IDLE_SECONDS', '1');
+    server = new NativeChats(store);
+    const id = await start('pi', 'child');
+    const page = await until(id);
+    expect(page.offline).toBe(false);
+    const pids = page.events
+      .find((e: any) => e.type === 'assistant')
+      .text.split(',')
+      .map(Number);
+    expect(pids).toHaveLength(2);
+    for (const pid of pids) process.kill(pid, 0);
+    const wake = await call('events', id, { after: page.events.at(-1).seq, wait: true });
+    expect(wake.sleeping).toBe(true);
+    await vi.waitFor(
+      () => {
+        for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      },
+      { timeout: 5000 },
+    );
+  },
+  10000,
+);
+
+it('does not apply immediate idle release during an active permission request', async () => {
+  vi.stubEnv('YYLO_WEB_ACP_IDLE_SECONDS', '0');
+  server = new NativeChats(store);
+  const id = await start('pi', 'permission');
+  const pending = await until(id, (p) => !!p.permissions.length);
+  expect(pending).toMatchObject({ busy: true, offline: false, sleeping: false });
+  await call('permission', id, { requestId: pending.permissions[0].requestId, optionId: '' });
+  await until(id, (p) => p.sleeping);
+});

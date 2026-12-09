@@ -42,6 +42,7 @@ export class NativeSession {
     private store: Store,
     private journal: Journal,
     private remove: () => void,
+    private idleMs: number,
   ) {}
   get busy() {
     return !!this.chat.activeTurn;
@@ -53,6 +54,18 @@ export class NativeSession {
   private arm(ms: number, reason: string) {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.close(reason), ms).unref();
+  }
+  private canResume = false;
+  private idle() {
+    clearTimeout(this.timer);
+    const release = () => {
+      if (this.closed || this.busy) return;
+      this.chat.sleeping = { models: this.models, canResume: this.canResume };
+      this.store.metadata(this.chat);
+      this.close();
+    };
+    if (this.idleMs === 0) release();
+    else this.timer = setTimeout(release, this.idleMs).unref();
   }
   private flush() {
     clearTimeout(this.flushTimer);
@@ -190,7 +203,9 @@ export class NativeSession {
       env = await projectChildEnvironment(this.chat.folder);
     } catch {
       // Configuration and resolver diagnostics can contain private project data.
-      this.close('Cannot load the project environment. Check YYLO configuration and file permissions.');
+      this.close(
+        'Cannot load the project environment. Check YYLO configuration and file permissions.',
+      );
       return;
     }
     const sdk = await import('@agentclientprotocol/sdk/unstable');
@@ -266,6 +281,9 @@ export class NativeSession {
       this.close('Unsupported ACP protocol version.');
       return;
     }
+    this.canResume = !!(
+      init.agentCapabilities?.sessionCapabilities?.resume || init.agentCapabilities?.loadSession
+    );
     const params = { cwd: this.chat.folder, mcpServers: [] };
     const sessionId = this.chat.remoteId;
     let opened: { configOptions?: SessionConfigOption[] | null };
@@ -295,6 +313,7 @@ export class NativeSession {
     if (this.busy || this.closed) throw Error('Wait for the current turn or cancel it');
     if (this.conn) return;
     this.preparing = true;
+    delete this.chat.sleeping;
     this.chat.activeTurn = randomUUID();
     this.store.save(this.chat);
     this.journal.wake(this.chat.id);
@@ -305,7 +324,7 @@ export class NativeSession {
         this.preparing = false;
         delete this.chat.activeTurn;
         this.store.metadata(this.chat);
-        this.arm(30 * 60 * 1000, 'Idle session expired.');
+        this.idle();
         this.journal.wake(this.chat.id);
       })
       .catch(() =>
@@ -319,6 +338,7 @@ export class NativeSession {
       this.chat.title = prompt.slice(0, 65);
       delete this.chat.awaitingPrompt;
     }
+    delete this.chat.sleeping;
     this.chat.activeTurn = randomUUID();
     this.store.save(this.chat);
     for (const text of chunks(prompt, 2000)) this.emit({ type: 'user', text });
@@ -335,7 +355,10 @@ export class NativeSession {
     );
   }
   private async run(prompt: string, model?: string) {
-    if (!this.conn) await this.open();
+    if (!this.conn) {
+      model ||= this.chat.model;
+      await this.open();
+    }
     if (this.closed) return;
     const agent = this.conn!.agent;
     const sessionId = this.chat.remoteId!;
@@ -384,7 +407,7 @@ export class NativeSession {
     this.emit({ type, text });
     delete this.chat.activeTurn;
     this.store.metadata(this.chat);
-    if (!this.closed) this.arm(30 * 60 * 1000, 'Idle session expired.');
+    if (!this.closed) this.idle();
   }
   close(reason = 'Server stopped.') {
     if (this.closed) return;

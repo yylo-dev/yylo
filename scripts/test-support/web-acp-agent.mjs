@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Deterministic stdio peer. No credentials, filesystem operations or network.
+// Deterministic stdio peer. No credentials or network.
+import { spawn } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const agy = process.argv[2] === 'acp';
 const sessionId = agy ? 'antigravity-test' : 'pi-test';
@@ -28,6 +30,8 @@ let promptId;
 const done = (stopReason = 'end_turn') => send({ id: promptId, result: { stopReason } });
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
+  if (process.env.YY_TEST_METHOD_LOG && method)
+    appendFileSync(process.env.YY_TEST_METHOD_LOG, method + '\n');
   if (method === 'initialize' && process.env.YY_TEST_HOLD_INIT) continue;
   if (method === 'initialize')
     send({
@@ -53,6 +57,17 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/prompt' && params.sessionId === sessionId) {
     promptId = id;
     const prompt = params.prompt[0].text;
+    if (prompt === 'child') {
+      const child = spawn(
+        process.execPath,
+        ['-e', "process.on('SIGTERM',()=>{});console.log('ready');setTimeout(()=>{},15000)"],
+        { stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      await new Promise((resolve) => child.stdout.once('data', resolve));
+      text(process.pid + ',' + child.pid);
+      done();
+      continue;
+    }
     if (prompt === 'benchmark-clock') {
       for (let i = 0; i < 35; i++) {
         text('**tick' + i + 'x' + Date.now() + '** ');

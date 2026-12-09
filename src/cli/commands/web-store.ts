@@ -11,6 +11,7 @@ export type Chat = {
   pane: string;
   transport?: 'acp';
   remoteId?: string;
+  sleeping?: { models: { id: string; name: string }[]; canResume: boolean };
   activeTurn?: string;
   awaitingPrompt?: boolean;
   history: string;
@@ -50,8 +51,10 @@ export class Store {
     }
     this.db = new DatabaseSync(path.join(home, 'sessions.sqlite'));
     this.db.exec(`PRAGMA busy_timeout=3000;
+ CREATE TABLE IF NOT EXISTS project_selection(folder TEXT PRIMARY KEY, position INTEGER NOT NULL, agent TEXT NOT NULL, transport TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS projects(folder TEXT PRIMARY KEY,name TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,folder TEXT,title TEXT,harness TEXT,model TEXT,cost_usd REAL,created INTEGER,updated INTEGER,last_seen INTEGER,unread INTEGER DEFAULT 1,stamp REAL,data TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS by_project_seen ON sessions(folder,last_seen DESC,created DESC);
  CREATE INDEX IF NOT EXISTS by_activity ON sessions(updated DESC);`);
     for (const n of fs.readdirSync(home).filter((n) => /^[a-f0-9-]{36}\.json$/.test(n))) {
       const f = path.join(home, n);
@@ -68,6 +71,14 @@ export class Store {
   releaseOwner() {
     this.owner?.exec('ROLLBACK');
     delete this.owner;
+  }
+  choose(folder: string, agent: string, transport: string) {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO project_selection(folder,position,agent,transport)
+      SELECT ?,coalesce(max(position),0)+1,?,? FROM project_selection`,
+      )
+      .run(folder, agent, transport);
   }
   project(folder: string, name: string, rename = true) {
     this.db
@@ -118,7 +129,15 @@ export class Store {
   }
   list(q: string) {
     return {
-      projects: this.db.prepare('SELECT * FROM projects ORDER BY name COLLATE NOCASE').all(),
+      projects: this.db
+        .prepare(
+          `SELECT p.folder,p.name,coalesce(c.agent,s.harness,'pi') AS agent,
+        coalesce(c.transport,json_extract(s.data,'$.transport'),CASE WHEN s.id IS NULL THEN 'acp' ELSE 'legacy' END) AS transport
+        FROM projects p LEFT JOIN project_selection c USING(folder)
+        LEFT JOIN sessions s ON s.id=(SELECT id FROM sessions WHERE folder=p.folder ORDER BY last_seen DESC,created DESC LIMIT 1)
+        ORDER BY c.position DESC,p.name COLLATE NOCASE`,
+        )
+        .all(),
       items: this.db
         .prepare(
           `SELECT id,folder,title,harness AS agent,coalesce(json_extract(data,'$.transport'),'legacy') AS transport,model,cost_usd AS cost,created,updated,last_seen,unread FROM sessions JOIN projects USING(folder) WHERE ?='' OR instr(lower(title||' '||folder||' '||name||' '||harness||' '||coalesce(model,'')||' '||data),lower(?))>0 ORDER BY updated DESC`,
