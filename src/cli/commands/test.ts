@@ -111,6 +111,11 @@ const TEST_SUBAGENT_SPECIALIZATIONS: Record<SubagentType, {
     bestFor: ['edge-case-testing', 'security-tests', 'unusual-scenarios'],
     capabilities: ['unusual-scenarios', 'security-analysis', 'stress-testing'],
   },
+  antigravity: {
+    strengths: ['Repository exploration', 'Implementation review'],
+    bestFor: ['Focused tasks delegated over ACP'],
+    capabilities: ['Antigravity tools', 'Session continuity'],
+  },
   pi: {
     strengths: ['code-generation', 'task-execution', 'automation'],
     bestFor: ['automated-tasks', 'code-generation', 'scripting'],

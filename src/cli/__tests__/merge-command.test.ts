@@ -34,6 +34,18 @@ describe('native Git merge CLI', () => {
       .toContain('Retry or repair');
   });
 
+  it('explains exclusive cleanup scopes and safe defaults in help', async () => {
+    let output = '';
+    const program = new Command().exitOverride().configureOutput({ writeOut: s => { output += s; } });
+    configureMergeCommand(program);
+    await expect(program.parseAsync(['node', 'yy', 'merge', 'cleanup', '--help']))
+      .rejects.toMatchObject({ code: 'commander.helpDisplayed' });
+    for (const phrase of ['<task-id> | --all', 'Preview by default', '--all --apply',
+      'cleanup.submodules.policy', 'preserve_then_remove', 'restore.json']) {
+      expect(output).toContain(phrase);
+    }
+  });
+
   it('routes observation separately from mutations', () => {
     expect(mergeControlOperation('status')).toBe('kanban');
     expect(mergeControlOperation('land')).toBe('orchestration');
@@ -45,6 +57,8 @@ describe('native Git merge CLI', () => {
     { argv: ['status', 'T123'], expected: ['status', 'T123'] },
     { argv: ['land', 'T123'], expected: ['land', 'T123', []] },
     { argv: ['project', 'T123'], expected: ['project', 'T123'] },
+    { argv: ['cleanup', '--all'], expected: ['cleanup', '--all', ['--dry-run']] },
+    { argv: ['cleanup', '--all', '--apply'], expected: ['cleanup', '--all', ['--apply']] },
     { argv: ['cleanup', 'T123'], expected: ['cleanup', 'T123', ['--dry-run']] },
     { argv: ['cleanup', 'T123', '--apply'], expected: ['cleanup', 'T123', ['--apply']] },
   ] as const)('forwards $argv', async ({ argv, expected }) => {

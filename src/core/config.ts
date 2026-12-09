@@ -18,7 +18,8 @@ import type { JunoTaskConfig, PromptMacroConfig } from '../types/index';
 import { getDefaultHooks } from '../templates/default-hooks.js';
 import { SUBAGENT_DEFAULT_MODELS } from './subagent-models.js';
 import { migrateLegacyEnvironment } from './identity-migration.js';
-import { hasSimpleWorkspaceHint, resolveController, type WorkspaceRole } from '../utils/controller-resolver.js';
+import { buildChildProcessEnvironment } from './child-process-environment.js';
+import { childProfileDirectory, hasSimpleWorkspaceHint, resolveController, type WorkspaceRole } from '../utils/controller-resolver.js';
 import { WorkspaceModeSchema, assertWorkspaceStartupSupported } from './workspace-mode.js';
 
 /**
@@ -63,7 +64,7 @@ export const ENV_VAR_MAPPING = {
 /**
  * Zod schema for validating subagent types
  */
-const SubagentTypeSchema = z.enum(['claude', 'cursor', 'codex', 'gemini', 'pi']);
+const SubagentTypeSchema = z.enum(['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity']);
 
 /**
  * Zod schema for validating model shortcuts.
@@ -85,6 +86,7 @@ const ModelShortcutsSchema = z
     codex: ModelShortcutMapSchema.optional(),
     gemini: ModelShortcutMapSchema.optional(),
     pi: ModelShortcutMapSchema.optional(),
+    antigravity: ModelShortcutMapSchema.optional(),
   })
   .strict();
 
@@ -1205,23 +1207,23 @@ function parseEnvFileContent(content: string): Record<string, string> {
 }
 
 /**
- * Load environment variables from a dotenv-style file into process.env.
- * Variables from the file override existing process.env values.
+ * Load a dotenv-style file over the supplied environment, preserving CLI precedence.
  */
-async function loadEnvFileIntoProcess(envFilePath: string): Promise<void> {
+async function loadEnvFile(envFilePath: string, target: NodeJS.ProcessEnv): Promise<void> {
   try {
     const content = await fsPromises.readFile(envFilePath, 'utf-8');
     const parsed = parseEnvFileContent(content);
 
     for (const [key, value] of Object.entries(parsed)) {
-      process.env[key] = value;
+      target[key] = value;
     }
   } catch (error) {
+    if (target !== process.env) throw new Error('Cannot read project environment');
     console.warn(`Warning: Failed to load env file ${envFilePath}: ${error}`);
   }
 }
 
-async function loadAuthorizedProfileEnvironment(binding: { source: string; authorized: true }): Promise<void> {
+async function loadAuthorizedProfileEnvironment(binding: { source: string; authorized: true }, target: NodeJS.ProcessEnv): Promise<void> {
   const source = path.resolve(binding.source);
   let handle: fsPromises.FileHandle | undefined;
   try {
@@ -1234,7 +1236,7 @@ async function loadAuthorizedProfileEnvironment(binding: { source: string; autho
       throw new Error('source must have mode 0600');
     }
     const parsed = parseEnvFileContent(await handle.readFile('utf8'));
-    for (const [key, value] of Object.entries(parsed)) process.env[key] = value;
+    for (const [key, value] of Object.entries(parsed)) target[key] = value;
   } catch (error) {
     throw new Error(`Authorized controller environment source is missing, unsafe, or unreadable: ${source}: ${error}`);
   } finally {
@@ -1253,10 +1255,14 @@ async function loadAuthorizedProfileEnvironment(binding: { source: string; autho
  * warns once and is skipped so a stray permission change cannot hard-fail
  * every controller command.
  */
-async function loadAmbientControllerEnvironment(controllerDir: string): Promise<void> {
+async function loadAmbientControllerEnvironment(controllerDir: string, target: NodeJS.ProcessEnv): Promise<void> {
   const source = path.join(controllerDir, DEFAULT_PROJECT_ENV_FILE);
   let handle: fsPromises.FileHandle | undefined;
   const ambientWarn = (error: unknown): void => {
+    if (target !== process.env) {
+      console.warn('Warning: unsafe or unreadable project environment skipped for web agent.');
+      return;
+    }
     console.warn(
       `Warning: ambient controller environment ${source} exists but is unsafe or unreadable and was not loaded: ${error}`,
     );
@@ -1271,7 +1277,7 @@ async function loadAmbientControllerEnvironment(controllerDir: string): Promise<
       throw new Error('source must have mode 0600');
     }
     const parsed = parseEnvFileContent(await handle.readFile('utf8'));
-    for (const [key, value] of Object.entries(parsed)) process.env[key] = value;
+    for (const [key, value] of Object.entries(parsed)) target[key] = value;
   } catch (error) {
     // A missing ambient file is an ordinary controller without secrets:
     // nothing to load and nothing to report. Any other defect (symlink,
@@ -1309,6 +1315,7 @@ async function readMetadataAgentProfile(baseDir: string, explicitFile?: string):
 async function ensureAndLoadProjectEnv(
   baseDir: string,
   allowWritesOverride?: boolean,
+  target: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const configPath = path.join(baseDir, PROJECT_CONFIG_FILE);
   const defaultEnvPath = resolvePath(DEFAULT_PROJECT_ENV_FILE, baseDir);
@@ -1335,6 +1342,7 @@ async function ensureAndLoadProjectEnv(
     try {
       existingConfig = await fs.readJson(configPath);
     } catch (error) {
+      if (target !== process.env) throw new Error('Cannot read project configuration');
       console.warn(`Warning: Failed to read ${configPath} for env bootstrap: ${error}`);
     }
   }
@@ -1403,14 +1411,14 @@ async function ensureAndLoadProjectEnv(
   const defaultEnvExists = await fs.pathExists(defaultEnvPath);
   let loadedPrimaryPath: string | null = null;
   if (defaultEnvExists) {
-    await loadEnvFileIntoProcess(defaultEnvPath);
+    await loadEnvFile(defaultEnvPath, target);
     loadedPrimaryPath = defaultEnvPath;
   } else if (configuredEnvPathRaw === DEFAULT_PROJECT_ENV_FILE && await fs.pathExists(legacyEnvPath)) {
-    await loadEnvFileIntoProcess(legacyEnvPath);
+    await loadEnvFile(legacyEnvPath, target);
     loadedPrimaryPath = legacyEnvPath;
   }
   if (configuredEnvPath !== loadedPrimaryPath && (await fs.pathExists(configuredEnvPath))) {
-    await loadEnvFileIntoProcess(configuredEnvPath);
+    await loadEnvFile(configuredEnvPath, target);
   }
 }
 
@@ -1607,6 +1615,31 @@ async function ensureHooksConfig(baseDir: string): Promise<void> {
   }
 }
 
+async function applyProfileEnvironment(
+  profileDir: string,
+  metadata: Awaited<ReturnType<typeof readMetadataAgentProfile>>,
+  target: NodeJS.ProcessEnv,
+): Promise<void> {
+  const binding = metadata?.profile?.environmentBinding;
+  if (binding) await loadAuthorizedProfileEnvironment(binding, target);
+  else if (metadata) await loadAmbientControllerEnvironment(profileDir, target);
+  else await ensureAndLoadProjectEnv(profileDir, false, target);
+}
+
+/** Read only the selected project's environment. Never initialize files, run
+ * hooks, change the listener environment, or carry another project's routing.
+ */
+export async function projectChildEnvironment(baseDir: string): Promise<NodeJS.ProcessEnv> {
+  const profileDir = await childProfileDirectory(path.resolve(baseDir));
+  const target = { ...process.env };
+  delete target.JUNO_TASK_ROOT;
+  delete target.JUNO_CONTROLLER_BRANCH;
+  delete target.JUNO_WORKSPACE_ROLE;
+  delete target.JUNO_CONTROLLER_SOURCE;
+  await applyProfileEnvironment(profileDir, await readMetadataAgentProfile(profileDir), target);
+  return buildChildProcessEnvironment(target);
+}
+
 /**
  * Load and validate configuration from all sources
  *
@@ -1710,16 +1743,7 @@ export async function loadConfig(
     return validateConfig(merged);
   };
 
-  // Metadata controllers load reviewed explicit environment authority first.
-  // Without an explicit binding, the controller-root `.env.yylo` participates
-  // as an ambient source only while it stays a safe regular 0600 file.
-  if (metadataAgentProfile?.environmentBinding) {
-    await loadAuthorizedProfileEnvironment(metadataAgentProfile.environmentBinding);
-  } else if (!metadataSource) {
-    await ensureAndLoadProjectEnv(profileDir, false);
-  } else {
-    await loadAmbientControllerEnvironment(profileDir);
-  }
+  await applyProfileEnvironment(profileDir, metadataSource, process.env);
   let resolved = await resolveConfig();
 
   if (allowProjectWrites) {

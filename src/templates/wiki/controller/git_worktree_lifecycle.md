@@ -186,7 +186,7 @@ worktrees. `cleanup.disposable_paths` lists exact relative dependency/build path
 ignored files outside those paths preserve the worktree. Preview retained worktrees
 with `yy merge cleanup TASK_ID --dry-run`; use `--apply` only with cleanup authority.
 Cleanup preserves branches and evidence, skips dirty/active/unknown worktrees and
-initialized submodules, and never changes a successful merge into a failed merge.
+initialized submodules by default, and never changes a successful merge into a failed merge.
 Inspect the separate cleanup result; do not force removal to resolve a skip.
 
 Example controller `.juno_task/config/task-workspace.json` policy:
@@ -198,13 +198,24 @@ Example controller `.juno_task/config/task-workspace.json` policy:
 }
 ```
 
+Hidden paths are rejected except explicitly listed roots named `.venv`,
+`.venv_backend`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache`. The name must be
+the final component with no hidden parents; `backend/.venv` is valid, while
+`.private/.venv` and `.venv/.env` are not. Hydration does not grant cleanup
+authority: its outputs may contain secrets. Upgrade both the CLI and managed
+controller runtime before adding a hidden dependency root to an existing policy.
+For a hydrated `.venv_backend`, append exactly `.venv_backend` to
+`cleanup.disposable_paths`, retaining existing entries, then preview again.
+Never allowlist `scripts` to bypass unknown ignored content: that would authorize
+all ignored descendants, including env files, cookies and logs.
+
 Strict environment values are `true` and `false`; malformed values refuse before
 integration. Cleanup runs only after Git and Ledger delivery are complete, including
 projection recovery. Each apply rechecks current ancestry and worktree identity.
 Receipts live in controller runtime storage outside removed worktrees. Repeating
 apply is safe; missing worktrees report `already_removed`. A preview makes no
-cleanup writes. Unknown ownership, initialized submodules and unknown ignored
-content require separate review. No branch deletion or bulk historical sweep occurs.
+cleanup writes. Unknown ownership and unknown ignored
+content require separate review. Branches are retained. Bulk reconciliation requires an explicit request.
 
 ## Preservation and exclusions
 
@@ -212,3 +223,20 @@ Never reset, stash, force, rebase, squash, or clean to manufacture compliance.
 Preserve dirty/conflicted worktrees, source commits, and historical receipts.
 Task completion and Git ancestry grant no package release, tag, push,
 publication, deployment, production mutation, or cleanup authority.
+
+## Reconcile retained worktrees
+
+Run `yy merge cleanup --all --dry-run` to group registered task branches and
+native candidates by task. Review skips and unmatched paths. Explicit
+`--apply` repeats delivery and lease checks independently for every task.
+Automatic cleanup still requires the existing after-merge opt-in.
+
+Initialized modules are skipped by default. Set
+`cleanup.submodules` to `{"policy":"preserve_then_remove"}` to archive clean,
+private, top-level module stores and checkouts under the common Git directory.
+Dirty, shared and unsupported layouts remain in place. Archives consume disk
+and can contain private history. Retain them independently of task cleanup.
+If interrupted, inspect restore.json before retrying. It maps original paths
+to archived paths. For inspection use both explicit paths, for example
+`git --git-dir="$archive/modules/backend" --work-tree="$archive/checkout/backend" log --all`.
+Original Git pointers in the archive still refer to the old checkout.

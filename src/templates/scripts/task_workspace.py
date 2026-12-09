@@ -56,6 +56,12 @@ _QUEUE_MISSING = decisions.QUEUE_MISSING
 _shared_queue_delta = decisions.shared_queue_delta
 
 CONFIG_SCHEMA = "juno_task_workspace_config.v1"
+# These hidden dependency/cache roots may be explicitly declared disposable.
+# Never infer cleanup authority from hydration outputs (which can include secrets),
+# or use a .venv* / .cache* prefix that could also match private user data.
+CLEANUP_HIDDEN_ROOTS = frozenset({
+    ".venv", ".venv_backend", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
 STATE_SCHEMA = "juno_task_workspace_state.v1"
 BOUNDED_STATE_SCHEMA = "juno_task_workspace_state.v2"
 TERMINAL_TOMBSTONE_SCHEMA = "juno_task_terminal_tombstone.v1"
@@ -464,17 +470,23 @@ def load_config(controller: Path) -> dict[str, Any]:
         raise TaskWorkspaceError(
             f"task workspace policy schema_version must be {CONFIG_SCHEMA}")
     cleanup = value.setdefault("cleanup", {"after_merge": False, "disposable_paths": []})
-    if (not isinstance(cleanup, dict) or set(cleanup) - {"after_merge", "disposable_paths"}
+    if (not isinstance(cleanup, dict) or set(cleanup) - {"after_merge", "disposable_paths", "submodules"}
             or not isinstance(cleanup.get("after_merge", False), bool)
             or not isinstance(cleanup.get("disposable_paths", []), list)):
         raise TaskWorkspaceError("cleanup requires boolean after_merge and disposable_paths list")
     cleanup.setdefault("after_merge", False)
+    if cleanup.get("submodules", {}) not in ({}, {"policy": "skip"}, {"policy": "preserve_then_remove"}):
+        raise TaskWorkspaceError("cleanup.submodules.policy must be skip or preserve_then_remove")
     cleanup.setdefault("disposable_paths", [])
     for item in cleanup["disposable_paths"]:
         if not isinstance(item, str) or normalized_relative(item, "cleanup disposable path") != item:
             raise TaskWorkspaceError("cleanup disposable paths must be exact relative paths")
-        if any(part.startswith(".") for part in Path(item).parts):
-            raise TaskWorkspaceError("cleanup disposable paths must not include hidden paths")
+        parts = Path(item).parts
+        if (any(part.startswith(".") for part in parts[:-1])
+                or (parts[-1].startswith(".") and parts[-1] not in CLEANUP_HIDDEN_ROOTS)):
+            raise TaskWorkspaceError(
+                "cleanup disposable paths must not include hidden paths except exact "
+                "dependency/cache roots: " + ", ".join(sorted(CLEANUP_HIDDEN_ROOTS)))
     value.setdefault("selectable_paths", [])
     value.setdefault("hydration_workflow", ".juno_task/config/worktree-hydration.yaml")
     value.setdefault("legacy_umbrella_creation", False)

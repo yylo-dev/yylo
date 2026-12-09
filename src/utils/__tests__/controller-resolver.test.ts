@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'fs-extra';
+import { projectChildEnvironment } from '../../core/config.js';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -160,6 +161,27 @@ describe('canonical controller resolver', () => {
   });
 
   afterEach(async () => fs.remove(sandbox));
+
+  it('uses the registered controller environment for a nested web project without running project resolver code', async () => {
+    const nested = path.join(task, 'src');
+    await fs.ensureDir(nested);
+    await fs.writeFile(path.join(controller, '.env.yylo'), 'YY_TEST_PROFILE=controller\n');
+    await fs.writeFile(path.join(task, '.env.yylo'), 'YY_TEST_PROFILE=task\n');
+    await fs.writeFile(path.join(nested, '.env.yylo'), 'YY_TEST_PROFILE=nested\n');
+    await fs.writeFile(path.join(task, '.juno_task/scripts/controller_resolver.py'),
+      'raise RuntimeError("project resolver must not execute in the web listener")\n');
+    const previous = process.env.JUNO_TASK_ROOT;
+    process.env.JUNO_TASK_ROOT = path.join(sandbox, 'unrelated launch project');
+    try {
+      const env = await projectChildEnvironment(nested);
+      expect(env.YY_TEST_PROFILE).toBe('controller');
+      expect(env.JUNO_TASK_ROOT).toBeUndefined();
+      expect(process.env.JUNO_TASK_ROOT).toBe(path.join(sandbox, 'unrelated launch project'));
+    } finally {
+      if (previous === undefined) delete process.env.JUNO_TASK_ROOT;
+      else process.env.JUNO_TASK_ROOT = previous;
+    }
+  });
 
   it('fails closed for a linked worktree before persisted role registration', () => {
     git(task, 'config', '--worktree', '--unset-all', 'juno.workspace.role');

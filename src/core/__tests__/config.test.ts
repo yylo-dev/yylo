@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import {
   ConfigLoader,
   loadConfig,
+  projectChildEnvironment,
   validateConfig,
   DEFAULT_CONFIG,
   ENV_VAR_MAPPING,
@@ -49,6 +50,49 @@ describe('Configuration Module', () => {
 
     // Clean up temp directory
     await fs.remove(tempDir);
+  });
+
+  describe('isolated project child environments', () => {
+    it('shares dotenv parsing and custom path precedence without bootstrapping or mutating the listener', async () => {
+      process.env.YY_TEST_PROJECT_KEY = 'listener';
+      process.env.JUNO_TASK_ROOT = '/unrelated';
+      const config = path.join(tempDir, '.juno_task/config.json');
+      await fs.outputJson(config, { envFilePath: 'private/custom.env' });
+      await fs.writeFile(path.join(tempDir, '.env.yylo'), 'YY_TEST_PROJECT_KEY=default\nBASE=present # comment\n');
+      await fs.outputFile(path.join(tempDir, 'private/custom.env'), 'export YY_TEST_PROJECT_KEY="custom value"\n');
+      const child = await projectChildEnvironment(tempDir);
+      expect(child.YY_TEST_PROJECT_KEY).toBe('custom value');
+      expect(child.BASE).toBe('present');
+      expect(child.JUNO_TASK_ROOT).toBeUndefined();
+      expect(process.env.YY_TEST_PROJECT_KEY).toBe('listener');
+      expect(await fs.readJson(config)).toEqual({ envFilePath: 'private/custom.env' });
+      await fs.remove(path.join(tempDir, '.env.yylo'));
+      await projectChildEnvironment(tempDir);
+      expect(await fs.pathExists(path.join(tempDir, '.env.yylo'))).toBe(false);
+    });
+
+    it('enforces protected controller sources and treats an explicit binding as exclusive', async () => {
+      const config = path.join(tempDir, '.juno_task/config.json');
+      const ambient = path.join(tempDir, '.env.yylo');
+      const source = path.join(tempDir, 'authorized.env');
+      const controllerWorkspace = { mode: 'metadata-only', policy: '.juno_task/config/metadata-controller.json' };
+      await fs.outputJson(config, { controllerWorkspace });
+      await fs.writeFile(ambient, 'YY_TEST_AMBIENT=present\n', { mode: 0o600 });
+      expect((await projectChildEnvironment(tempDir)).YY_TEST_AMBIENT).toBe('present');
+      await fs.chmod(ambient, 0o644);
+      expect((await projectChildEnvironment(tempDir)).YY_TEST_AMBIENT).toBeUndefined();
+      await fs.chmod(ambient, 0o600);
+      await fs.outputJson(config, { controllerWorkspace, agentProfile: {
+        version: 1, promptAssetRoot: '.juno_task/prompts', environmentBinding: { source, authorized: true },
+      } });
+      await fs.writeFile(source, 'YY_TEST_BOUND=present\n', { mode: 0o600 });
+      const child = await projectChildEnvironment(tempDir);
+      expect(child.YY_TEST_BOUND).toBe('present');
+      expect(child.YY_TEST_AMBIENT).toBeUndefined();
+      await fs.remove(source);
+      await fs.symlink(ambient, source);
+      await expect(projectChildEnvironment(tempDir)).rejects.toThrow(/unsafe/);
+    });
   });
 
   describe('DEFAULT_CONFIG', () => {

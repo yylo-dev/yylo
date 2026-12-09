@@ -43,7 +43,7 @@ async function createActualProject(root: string, piSource: string): Promise<{ pr
   await fs.ensureDir(services);
   const packageJson = await fs.readJson(path.resolve('package.json'));
   await fs.writeFile(path.join(services, '.version'), `${packageJson.version}\n`);
-  for (const name of ['claude.py', 'codex.py', 'gemini.py', 'environment_boundary.py']) {
+  for (const name of ['claude.py', 'codex.py', 'gemini.py', 'antigravity.py', 'antigravity-acp.mjs', 'environment_boundary.py']) {
     await fs.writeFile(path.join(services, name), '#!/usr/bin/env python3\n', { mode: 0o755 });
   }
   await fs.writeFile(path.join(services, 'pi.py'), piSource, { mode: 0o755 });

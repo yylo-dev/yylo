@@ -15,7 +15,7 @@ export function createServicesCommand(): Command {
       `
 Examples:
   $ yylo services install            Install service scripts to ~/.yylo/services/
-  $ yylo services install --force    Reinstall/refresh service scripts (codex.py/claude.py/gemini.py)
+  $ yylo services install --force    Reinstall/refresh service scripts (including Antigravity ACP)
   $ yylo services list               List installed service scripts
   $ yylo services status             Check installation status
   $ yylo services uninstall          Remove all service scripts

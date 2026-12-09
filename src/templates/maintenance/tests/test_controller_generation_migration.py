@@ -133,6 +133,7 @@ class GenerationTests(unittest.TestCase):
     def test_readiness_context_authenticates_all_launchers_without_writes(self):
         package = Path(self.candidate['root'])
         bins = {'yy': 'dist/bin/yylo.sh', 'yylo': 'dist/bin/yylo.sh',
+                'ygg': 'dist/bin/ygg.sh', 'ygl': 'dist/bin/ygl.sh',
                 'ypl': 'dist/bin/ypl.sh', 'feedback-yylo': 'dist/bin/feedback.sh'}
         manifest = json.loads((package / 'package.json').read_text())
         manifest['bin'] = bins
@@ -158,7 +159,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(first['source']['sha'], git(self.controller, 'rev-parse', 'product'))
         self.assertFalse(first['source']['remote_verified'])
         self.assertEqual(first['launchers']['status'], 'pass')
-        self.assertEqual(len(first['launchers']['commands']), 4)
+        self.assertEqual(len(first['launchers']['commands']), 6)
         self.assertEqual(snapshot(), before)
         (homes[1] / 'ypl').unlink()
         (homes[1] / 'ypl').symlink_to(package / 'dist/bin/yylo.sh')

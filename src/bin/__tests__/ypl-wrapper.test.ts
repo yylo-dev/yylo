@@ -18,8 +18,26 @@ describe('ypl wrapper', () => {
     expect(pkg.bin.yy).toBe('./dist/bin/yylo.sh');
     expect(pkg.bin.ypl).toBe('./dist/bin/ypl.sh');
     expect(lock.packages[''].bin.ypl).toBe('dist/bin/ypl.sh');
-    expect(pkg.scripts['build:copy-wrapper']).toContain('src/bin/ypl.sh');
-    expect(pkg.scripts['build:copy-wrapper']).toContain('dist/bin/ypl.sh');
+    expect(pkg.scripts['build:copy-wrapper']).toContain("'ypl'");
+  });
+
+  it.each(['ygg', 'ygl'])('forwards arguments through the npm symlink for %s', async (name) => {
+    const pkg = await fs.readJson(PACKAGE_JSON);
+    const lock = await fs.readJson(PACKAGE_LOCK_JSON);
+    expect(pkg.bin[name]).toBe(`./dist/bin/${name}.sh`);
+    expect(lock.packages[''].bin[name]).toBe(`dist/bin/${name}.sh`);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'yy shortcuts '));
+    try {
+      await fs.copy(path.join(PROJECT_ROOT, 'src/bin', name + '.sh'), path.join(dir, 'bin', name + '.sh'));
+      await fs.writeFile(path.join(dir, 'bin/yylo.sh'), '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 17;\n', { mode: 0o755 });
+      await fs.symlink(`bin/${name}.sh`, path.join(dir, name));
+      const args = ['--model', 'a b', '$literal', ''];
+      const result = await execa(path.join(dir, name), args, { reject: false });
+      expect(result.exitCode, result.stderr).toBe(17);
+      expect(JSON.parse(result.stdout)).toEqual(['antigravity', ...(name === 'ygl' ? ['--pi-ui'] : []), ...args]);
+    } finally {
+      await fs.remove(dir);
+    }
   });
 
   it('keeps --version read-only by bypassing project bootstrap', async () => {

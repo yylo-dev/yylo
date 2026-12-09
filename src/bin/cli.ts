@@ -60,7 +60,7 @@ function observeCommanderRequest(program: Command) {
   const cwd = typeof options.cwd === 'string' && options.cwd.length > 0
     ? resolvePath(process.cwd(), options.cwd)
     : process.cwd();
-  const aliasService = command && ['claude', 'cursor', 'codex', 'gemini', 'pi'].includes(command.name())
+  const aliasService = command && ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(command.name())
     ? command.name()
     : undefined;
   return {
@@ -76,6 +76,7 @@ function observeCommanderRequest(program: Command) {
 let _getActiveSessionId: (() => string | null) | null = null;
 
 // Import command configurations
+import { configureAntigravityCommand, forwardAntigravitySignal } from '../cli/commands/antigravity.js';
 import { configureInitCommand } from '../cli/commands/init.js';
 import { configureStartCommand } from '../cli/commands/start.js';
 import { configureTestCommand } from '../cli/commands/test.js';
@@ -313,7 +314,7 @@ function setupGlobalOptions(program: Command): void {
     .option('-l, --log-file <path>', 'Log file path (auto-generated if not specified)')
     .option('--no-color', 'Disable colored output')
     .option('--log-level <level>', 'Log level for output (error, warn, info, debug, trace)', 'info')
-    .option('-s, --subagent <name>', 'Subagent to use (claude, cursor, codex, gemini, pi)')
+    .option('-s, --subagent <name>', 'Subagent to use (claude, cursor, codex, gemini, pi, antigravity)')
     .option('-b, --backend <type>', 'Backend type (default: shell)')
     .option('-m, --model <name>', 'Model to use (subagent-specific)')
     .option(
@@ -1939,6 +1940,13 @@ function setupAliases(program: Command): void {
         }
       });
 
+    addDefaultModelCommand(cmd, subagent);
+    // Pass through unknown options to the backend service
+    cmd.allowUnknownOption(true);
+  }
+}
+
+function addDefaultModelCommand(cmd: Command, subagent: string): void {
     cmd
       .command('set-default-model <model>')
       .description(`Set default model for the ${subagent} subagent in .juno_task/config.json`)
@@ -2033,9 +2041,6 @@ function setupAliases(program: Command): void {
         }
       });
 
-    // Pass through unknown options to the backend service
-    cmd.allowUnknownOption(true);
-  }
 }
 
 /**
@@ -2156,6 +2161,10 @@ ${chalk.blue.bold('🎯 YYLO')} - TypeScript CLI for AI Subagent Orchestration
     'after',
     `
 ${chalk.blue.bold('Examples:')}
+  ${chalk.gray('# Local browser chat with named projects and saved sessions')}
+  yy web enable
+  yy web --help
+
   ${chalk.gray('# Initialize new project (interactive mode)')}
   yylo init
 
@@ -2172,6 +2181,11 @@ ${chalk.blue.bold('Examples:')}
 
   ${chalk.gray('# Quick execution with Claude')}
   yylo claude 'Analyze this codebase and suggest improvements'
+
+  ${chalk.gray('# Antigravity over ACP')}
+  yy antigravity 'Explain the test suite'
+  ygg 'Explain the test suite'     # write the answer to stdout
+  ygl                              # use Pi as the Antigravity UI
 
   ${chalk.gray('# Short aliases')}
   yy pi --live 'hello'
@@ -2245,7 +2259,7 @@ ${chalk.blue.bold('Examples:')}
   yylo --silent -s claude 'prompt'
 
 ${chalk.blue.bold('Environment Variables:')}
-  YYLO_SUBAGENT              Default subagent (claude, cursor, codex, gemini, pi)
+  YYLO_SUBAGENT              Default subagent (claude, cursor, codex, gemini, pi, antigravity)
   YYLO_CONFIG                Configuration file path
   YYLO_VERBOSE               Verbose output (true/false/0/1/no/yes, default: true)
   YYLO_ENABLE_FEEDBACK       Enable concurrent feedback collection (true/false)
@@ -2316,8 +2330,29 @@ function configureCommandSurface(program: Command): void {
   configureLoopCommand(program);
   configureCapabilitiesCommand(program);
   configureTmuxCommand(program);
+  program
+    .command('web')
+    .description('Manage local Pi and Antigravity ACP chats and persistent tmux sessions')
+    .addHelpText('after', `
+  yy web enable    Start in the background at http://127.0.0.1:4876
+  yy web status    Show the listener and password file
+  yy web disable   Stop HTTP and native agents, keeping tmux sessions
+  yy web serve     Run in the foreground
+
+Use Node 22.13+ with node:sqlite. Set YYLO_WEB_PORT to change the port.
+Native runs pi-acp or agy acp in your project. Agents can run tools without asking.
+Sign in with PASSWORD from ~/.yylo/web/.env. Add a named folder in Projects.
+Simple and Advanced require tmux. Advanced runs a full local shell. Only grant trusted access.
+History and read state live in ~/.yylo/web/sessions.sqlite. See docs/web.md.
+`)
+    .argument('<action>', 'enable, disable, status or serve')
+    .action(async (action: string) => {
+      const { web } = await import('../cli/commands/web.js');
+      await web(action);
+    });
   configureBenchmarkCommand(program);
   setupCompletion(program);
+  addDefaultModelCommand(configureAntigravityCommand(program, join(__dirname, '../templates')), 'antigravity');
   setupAliases(program);
   setupContinueCommand(program);
   setupCloneCommand(program);
@@ -2365,6 +2400,10 @@ async function main(): Promise<void> {
   // loads configuration, installs assets, or touches session state.
   const initialArgs = process.argv.slice(2);
   const initialLeading = classifyLeadingCommand(initialArgs);
+  if (initialLeading.command === 'web') {
+    await program.parseAsync(process.argv);
+    return;
+  }
   if (initialArgs[initialLeading.index] === 'benchmark') {
     await runBenchmarkDelegate(initialArgs.slice(initialLeading.index + 1));
     return;
@@ -2420,6 +2459,15 @@ async function main(): Promise<void> {
     return;
   }
   if (!generationContext.version && await prepareControllerCommand(generationContext.cwd, generationContext.commandArgs, cliArgs, process.cwd(), !generationContext.quiet)) return;
+  // The ACP client ships with the admitted runtime and needs no project installers.
+  if (commandArgs[0] === 'antigravity') {
+    try {
+      await program.parseAsync(process.argv);
+    } finally {
+      await releaseControllerCommand();
+    }
+    return;
+  }
   // Implicit startup writes require resolver-confirmed controller identity. Do
   // this once, before any project installer, and let invalid registration fail
   // closed before command parsing or agent dispatch. Explicit update commands
@@ -2596,7 +2644,7 @@ process.on('uncaughtException', async (error) => {
 
 // Handle Ctrl+C gracefully — show session ID so user can resume later
 process.on('SIGINT', () => {
-  if (forwardBenchmarkSignal('SIGINT') || forwardLedgerSignal('SIGINT')) return;
+  if (forwardAntigravitySignal('SIGINT') || forwardBenchmarkSignal('SIGINT') || forwardLedgerSignal('SIGINT')) return;
   const sessionId = _getActiveSessionId?.();
   if (sessionId) {
     console.log(chalk.cyan(`\n\n🔑 Session ID: ${sessionId}`));
@@ -2611,14 +2659,14 @@ process.on('SIGINT', () => {
 
 // Handle SIGTERM gracefully
 process.on('SIGTERM', () => {
-  if (forwardBenchmarkSignal('SIGTERM') || forwardLedgerSignal('SIGTERM')) return;
+  if (forwardAntigravitySignal('SIGTERM') || forwardBenchmarkSignal('SIGTERM') || forwardLedgerSignal('SIGTERM')) return;
   console.log(chalk.yellow('\n\n⚠️  Execution terminated'));
   setTimeout(() => process.exit(143), 400);
 });
 
 // Parent terminal/pipe owners commonly use SIGHUP for cancellation.
 process.on('SIGHUP', () => {
-  if (forwardBenchmarkSignal('SIGHUP') || forwardLedgerSignal('SIGHUP')) return;
+  if (forwardAntigravitySignal('SIGHUP') || forwardBenchmarkSignal('SIGHUP') || forwardLedgerSignal('SIGHUP')) return;
   console.log(chalk.yellow('\n\n⚠️  Execution parent disconnected'));
   setTimeout(() => process.exit(129), 400);
 });

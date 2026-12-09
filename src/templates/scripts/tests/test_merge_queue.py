@@ -161,6 +161,22 @@ class NativeDeliveryTests(unittest.TestCase):
         again = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
         self.assertTrue(all(row["reason"] == "already_removed" for row in again["worktrees"]))
 
+    def test_bulk_rechecks_archived_delivery_and_preserves_unknown_tasks(self):
+        source, _ = self.cleanup_source()
+        self.f.runtime.land(self.f.controller, "TASK")
+        self.f.config["branch_prefix"] = "refs/heads/"
+        unknown = self.f.branch("UNKNOWN")
+        def rows(apply):
+            report = self.f.runtime.cleanup_all(self.f.controller, apply=apply)
+            return {r["task_id"]: r for r in report["tasks"]}
+        preview = rows(False)
+        self.assertEqual(preview["TASK"]["worktrees"][0]["status"], "eligible")
+        self.assertTrue(source.exists())
+        applied = rows(True)
+        self.assertEqual(applied["TASK"]["worktrees"][0]["status"], "removed")
+        self.assertEqual(applied["UNKNOWN"]["status"], "skipped")
+        self.assertTrue(unknown.exists())
+
     def test_cleanup_enabled_removes_only_declared_ignored_dependencies(self):
         source, _ = self.cleanup_source()
         dependencies = source / "node_modules"
@@ -169,6 +185,82 @@ class NativeDeliveryTests(unittest.TestCase):
         result = self.f.runtime.land(self.f.controller, "TASK")
         self.assertEqual(result["cleanup"]["worktrees"][0]["status"], "removed")
         self.assertFalse(source.exists())
+
+    def hidden_cleanup_source(self):
+        source = self.f.branch("TASK")
+        commit(source, "tracked scripts", "scripts/README.md", "keep in Git\n")
+        commit(source, "tracked backend", "backend/README.md", "keep in Git\n")
+        tip = commit(source, "ignored hydration outputs", ".gitignore",
+                     ".venv*\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.env*\n"
+                     "scripts/.backend_env\nscripts/cookie_if.txt\nscripts/logs/\n"
+                     "scripts/__pycache__/\n")
+        self.f.queue("TASK", tip)
+        self.f.runtime.land(self.f.controller, "TASK")
+        return source, tip
+
+    def test_cleanup_hidden_venv_requires_explicit_path_and_preserves_branch(self):
+        source, tip = self.hidden_cleanup_source()
+        venv = source / ".venv_backend"
+        (venv / "bin").mkdir(parents=True)
+        # Real venvs have interpreter symlinks; do not follow their contents.
+        (venv / "bin/python").symlink_to(sys.executable)
+        (venv / "pyvenv.cfg").write_text("home = task-local\n")
+        for apply in (False, True):
+            result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+            self.assertEqual(result["worktrees"][0]["reason"], "unknown_ignored_content")
+            self.assertTrue(venv.exists())
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend"]
+        preview = self.f.runtime.cleanup(self.f.controller, "TASK")
+        self.assertEqual(preview["worktrees"][0]["status"], "eligible")
+        self.assertTrue(source.exists())
+        result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(result["worktrees"][0]["status"], "removed")
+        self.assertFalse(source.exists())
+        self.assertEqual(command(self.f.repository, "rev-parse", "TASK"), tip)
+        again = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(again["worktrees"][0]["reason"], "already_removed")
+
+    def test_cleanup_exact_nested_hidden_caches_and_pycache(self):
+        source, _ = self.hidden_cleanup_source()
+        paths = ["backend/.venv", "backend/.pytest_cache", "backend/.mypy_cache",
+                 "backend/.ruff_cache", "scripts/__pycache__"]
+        for relative in paths:
+            directory = source / relative
+            directory.mkdir(parents=True)
+            (directory / "generated").write_text("disposable")
+        self.f.config["cleanup"]["disposable_paths"] = paths
+        result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
+        self.assertEqual(result["worktrees"][0]["status"], "removed")
+
+    def test_cleanup_hidden_allowlist_preserves_secret_log_and_prefix_siblings(self):
+        source, _ = self.hidden_cleanup_source()
+        (source / ".venv_backend").mkdir()
+        (source / ".venv_backend/pyvenv.cfg").write_text("disposable")
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend", "scripts/__pycache__"]
+        for relative in (".env", ".env.local", "scripts/.backend_env", "scripts/cookie_if.txt",
+                         "scripts/logs/session.log", ".venv_backend_backup/private"):
+            with self.subTest(path=relative):
+                private = source / relative
+                private.parent.mkdir(parents=True, exist_ok=True)
+                private.write_text("must survive")
+                for apply in (False, True):
+                    result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+                    self.assertEqual(result["worktrees"][0]["reason"], "unknown_ignored_content")
+                    self.assertEqual(private.read_text(), "must survive")
+                private.unlink()
+
+    def test_cleanup_hidden_venv_root_symlink_is_not_disposable(self):
+        source, _ = self.hidden_cleanup_source()
+        outside = self.f.root / "outside-venv"
+        outside.mkdir()
+        (outside / "private").write_text("must survive")
+        (source / ".venv_backend").symlink_to(outside, target_is_directory=True)
+        self.f.config["cleanup"]["disposable_paths"] = [".venv_backend"]
+        for apply in (False, True):
+            result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=apply)
+            self.assertEqual(result["worktrees"][0]["reason"], "ignored_path_symlink")
+            self.assertEqual((outside / "private").read_text(), "must survive")
+            self.assertTrue(source.exists())
 
     def test_cleanup_environment_overrides_config_and_invalid_refuses_before_merge(self):
         source, _ = self.cleanup_source()
@@ -291,6 +383,43 @@ class NativeDeliveryTests(unittest.TestCase):
             result = self.f.runtime.cleanup(self.f.controller, "TASK", apply=True)
         self.assertEqual(result["worktrees"][0]["reason"], "initialized_submodules")
         self.assertTrue(source.exists())
+
+    def test_private_module_archive_and_bulk_preview(self):
+        repo = self.f.repository
+        tree = self.f.root / "TASK"
+        command(repo, "worktree", "add", "-b", "task-TASK", str(tree), "target")
+        command(tree, "-c", "protocol.file.allow=always", "submodule", "add", str(repo), "backend")
+        command(tree, "config", "-f", ".gitmodules", "submodule.inactive.path", "inactive")
+        command(tree, "config", "-f", ".gitmodules", "submodule.inactive.url", str(repo))
+        command(tree, "update-index", "--add", "--cacheinfo", "160000", self.f.base, "inactive")
+        (tree / "inactive").mkdir()
+        command(tree, "commit", "-am", "module")
+        command(repo, "branch", "-f", "target", "task-TASK")
+        self.f.config["branch_prefix"] = "refs/heads/task-"
+        runtime = self.f.runtime
+        report = runtime.cleanup_all(self.f.controller)
+        self.assertEqual(report["tasks"][0]["status"], "skipped")
+        child = tree / "backend"
+        command(child, "config", "user.name", "Fixture")
+        command(child, "config", "user.email", "fixture@invalid")
+        command(child, "checkout", "-b", "private")
+        private = commit(child, "local only", "private.txt", "local")
+        command(child, "checkout", "--detach", self.f.base)
+        (child / "extra").write_text("keep")
+        def clean(apply):
+            return runtime.cleanup_worktree(repo, tree, "refs/heads/target", [], apply, True)
+        self.assertEqual(clean(True)["reason"], "dirty_submodule")
+        (child / "extra").unlink()
+        self.assertEqual(clean(False)["status"], "eligible")
+        with patch.object(runtime, "is_ancestor", side_effect=[True, True, False]):
+            self.assertEqual(clean(True)["status"], "failed")
+        self.assertTrue(child.exists())
+        result = clean(True)
+        self.assertEqual(result["status"], "removed", result)
+        archive = Path(result["archive"])
+        self.assertEqual(command(repo, "--git-dir", str(archive / "modules/backend"),
+                                 "--work-tree", str(archive / "checkout/backend"),
+                                 "rev-parse", "private"), private)
 
     def test_cleanup_malformed_receipt_does_not_fail_completed_delivery(self):
         source, _ = self.cleanup_source()

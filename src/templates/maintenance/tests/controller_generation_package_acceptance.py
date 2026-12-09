@@ -40,6 +40,7 @@ def public_launcher_checks(root, controller, candidate_root, candidate_bin, old_
     """Probe actual installed wrappers; no provider/model or candidate byte edits."""
     bins = json.loads((candidate_root / 'package.json').read_bytes())['bin']
     roles = {'yy': 'generation-admission', 'yylo': 'generation-admission',
+             'ygg': 'acp-generation-admission', 'ygl': 'live-generation-admission',
              'ypl': 'live-generation-admission', 'feedback-yylo': 'auxiliary-artifact-mapping'}
     assert set(bins) == set(roles), 'Every new package bin needs an explicit safe release probe/classification'
     for name, target in bins.items():
@@ -151,25 +152,51 @@ print('FIXTURE_LIVE_LAUNCHER_OK')
     fake_pi.chmod(0o755)
     probe_env.update(PATH=str(tools) + os.pathsep + probe_env['PATH'],
                      FIXTURE_LAUNCHER_PROVIDER_MARKER=str(marker))
-    request = [str(selected_bin / 'ypl'), '-p', 'offline launcher admission fixture']
-    passed = subprocess.run(request, cwd=controller, env=probe_env,
-                            capture_output=True, text=True, timeout=120)
-    assert passed.returncode == 0 and marker.exists(), passed.stdout[-4000:] + passed.stderr[-4000:]
-    marker.unlink()
+    fake_agent = tools / 'agy'
+    write(fake_agent, b'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+assert sys.argv[1:] == ['acp']
+pathlib.Path(os.environ['FIXTURE_LAUNCHER_PROVIDER_MARKER']).write_text('fixture-only')
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get('method')
+    if method == 'session/prompt':
+        print(json.dumps(dict(jsonrpc='2.0', method='session/update', params=dict(
+            sessionId='fixture', update=dict(sessionUpdate='agent_message_chunk',
+            content=dict(type='text', text='fixture answer'))))), flush=True)
+    result = {'initialize': dict(protocolVersion=1, agentCapabilities={}),
+              'session/new': dict(sessionId='fixture'),
+              'session/prompt': dict(stopReason='end_turn')}.get(method, {})
+    if 'id' in msg:
+        print(json.dumps(dict(jsonrpc='2.0', id=msg['id'], result=result)), flush=True)
+''')
+    fake_agent.chmod(0o755)
+    probe_env['YYLO_ANTIGRAVITY_BIN'] = str(fake_agent)
+    requests = [[str(selected_bin / name), '-p', 'offline launcher admission fixture']
+                for name in ('ypl', 'ygl', 'ygg')]
+    for request in requests:
+        passed = subprocess.run(request, cwd=controller, env=probe_env,
+                                capture_output=True, text=True, timeout=120)
+        assert passed.returncode == 0 and marker.exists(), passed.stdout[-4000:] + passed.stderr[-4000:]
+        if Path(request[0]).name == 'ygg':
+            assert passed.stdout.strip() == 'fixture answer', passed.stdout
+        marker.unlink()
     inventory = controller / migration.INVENTORY
     before = inventory.read_bytes()
     altered = json.loads(before); altered['packageVersion'] = '999.0.0'
     try:
         write(inventory, altered)
-        refused = subprocess.run(request, cwd=controller, env=probe_env,
-                                 capture_output=True, text=True, timeout=120)
-        assert refused.returncode != 0 and not marker.exists(), refused.stdout + refused.stderr
-        assert 'generation' in (refused.stdout + refused.stderr).lower(), refused.stdout + refused.stderr
-        assert inventory.read_bytes() == migration.encoded(altered), 'refused launch changed inventory'
+        for request in requests:
+            refused = subprocess.run(request, cwd=controller, env=probe_env,
+                                     capture_output=True, text=True, timeout=120)
+            assert refused.returncode != 0 and not marker.exists(), refused.stdout + refused.stderr
+            assert 'generation' in (refused.stdout + refused.stderr).lower(), refused.stdout + refused.stderr
+            assert inventory.read_bytes() == migration.encoded(altered), 'refused launch changed inventory'
     finally:
         inventory.write_bytes(before)
     return {'commands': sorted(bins), 'roles': roles, 'mapping': 'passed',
             'yy_admission': 'passed', 'yylo_admission': 'passed', 'ypl_admission': 'passed',
+            'antigravity_launchers': 'admitted-and-refused-before-provider',
             'ypl_unsafe_generation': 'refused-before-provider', 'source_selector': selection_check}
 
 

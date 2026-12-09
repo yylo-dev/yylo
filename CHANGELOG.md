@@ -1,5 +1,12 @@
 # YYLO release notes
 
+## 0.2.17
+
+- Add loopback `yylo web` (`yy web`) console with multi-folder tmux sessions, Pi history, SQLite-backed conversation and usage persistence grouped by named project, native Pi and Antigravity ACP streaming chats, project environment and controller credential resolution, model discovery, remembered project choices, and idle ACP agent sleeping.
+- Integrate Antigravity ACP with YYLO subagents, streamed output, and Pi UI.
+- Harden delivered worktree cleanup to preserve private submodules, reconcile delivered worktrees in bulk, and admit explicit hidden dependency cache roots.
+- Align documentation for the canonical `yylo` command (and `yy` alias), cleanup scopes, and `yy web`.
+
 ## 0.2.16
 
 - Add default-off post-merge worktree cleanup with controller configuration and strict environment override, per-task preview/apply, preservation checks, and separate cleanup outcomes.

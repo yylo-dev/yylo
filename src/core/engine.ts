@@ -1730,6 +1730,7 @@ export class ExecutionEngine extends EventEmitter {
       codex: 'codex_subagent',
       gemini: 'gemini_subagent',
       pi: 'pi_subagent',
+      antigravity: 'antigravity_subagent',
     };
 
     return mapping[subagent] || 'claude_subagent';
