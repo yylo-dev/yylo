@@ -65,6 +65,7 @@
     "build:web": "esbuild src/cli/commands/web-native.ts --bundle --global-name=YYNative --minify --target=es2022 --outfile=dist/bin/web-native.js",
     "build:watch": "tsup --watch",
     "test": "vitest run -c ./vitest.fast.config.ts --reporter=dot --silent",
+    "test:release": "vitest run -c ./vitest.release.config.ts --reporter=dot --silent",
     "test:full": "vitest run",
     "test:task-workspace:affected": "node scripts/test-task-workspace.mjs --mode affected",
     "test:task-workspace:seeded": "node scripts/test-task-workspace.mjs --mode seeded",
