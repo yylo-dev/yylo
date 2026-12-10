@@ -442,10 +442,9 @@ export const page = String.raw`<!doctype html>
       <h2>Local workspace</h2>
       <label for="password">Password</label>
       <div class="row">
-        <input id="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-describedby="passwordHint" required data-token-paste />
+        <input id="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required data-token-paste />
         <button type="button" id="reveal" aria-controls="password" aria-label="Show password">Show</button>
       </div>
-      <p class="muted" id="passwordHint">Run <code>yy web status</code> to find the password file. Paste the password value. For generated passwords, you can also paste the whole <code>PASSWORD=</code> line into the empty field.</p>
       <p id="authError" role="alert"></p>
       <button id="signIn" class="primary">Sign in</button>
     </form>

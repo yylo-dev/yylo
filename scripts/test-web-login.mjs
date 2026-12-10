@@ -57,6 +57,9 @@ async function check(password) {
     const field = page.locator('#password'),
       submit = page.locator('#signIn'),
       error = page.locator('#authError');
+    assert.equal(await page.locator('#passwordHint').count(), 0);
+    assert.equal(await field.getAttribute('aria-describedby'), null);
+    assert.doesNotMatch(await page.locator('#login').innerText(), /yy web status|PASSWORD=/);
     await page.evaluate(() =>
       document.addEventListener('paste', (e) => {
         if (e.isTrusted) window.pasted = true;
