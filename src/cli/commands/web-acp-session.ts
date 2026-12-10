@@ -9,6 +9,7 @@ import type {
   SessionConfigOption,
 } from '@agentclientprotocol/sdk/unstable';
 import type { Chat, Store } from './web-store.js';
+import type { Recording } from './web-voice.js';
 import { chunks, Journal } from './web-acp-journal.js';
 
 const denied: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } };
@@ -55,6 +56,7 @@ export class NativeSession {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.close(reason), ms).unref();
   }
+  private audio = false;
   private canResume = false;
   private idle() {
     clearTimeout(this.timer);
@@ -281,6 +283,7 @@ export class NativeSession {
       this.close('Unsupported ACP protocol version.');
       return;
     }
+    this.audio = init.agentCapabilities?.promptCapabilities?.audio === true;
     this.canResume = !!(
       init.agentCapabilities?.sessionCapabilities?.resume || init.agentCapabilities?.loadSession
     );
@@ -332,21 +335,82 @@ export class NativeSession {
       );
   }
 
-  send(prompt: string, model?: string) {
+  // Do not acknowledge a recording until the actual connection has negotiated
+  // audio, including after sleep. The browser keeps its preview on setup failure.
+  async sendVoice(
+    prompt: string,
+    model: string | undefined,
+    voice: Recording,
+    signal?: AbortSignal,
+  ) {
+    if (this.busy || this.closed) throw Error('Wait for the current turn or cancel it');
+    // A rejected first recording stays in the composer. Publish the new chat
+    // only when accepted, so retries cannot create empty sessions or idle agents.
+    const fresh = !this.conn && !this.store.get(this.chat.id);
+    if (!this.conn) {
+      model ||= this.chat.model;
+      this.preparing = true;
+      delete this.chat.sleeping;
+      if (!fresh) {
+        this.chat.activeTurn = randomUUID();
+        this.store.save(this.chat);
+        this.journal.wake(this.chat.id);
+      }
+      this.arm(45000, 'Agent setup timed out.');
+      try {
+        await this.open();
+      } catch {
+        this.close('Could not connect to Antigravity. Check installation and sign-in.');
+      }
+      if (this.closed)
+        throw Error('Could not open the Antigravity session. Recording was not sent.');
+      this.preparing = false;
+      delete this.chat.activeTurn;
+      if (!fresh) {
+        this.store.metadata(this.chat);
+        this.journal.wake(this.chat.id);
+      }
+    }
+    if (
+      !this.audio ||
+      signal?.aborted ||
+      (model && model !== this.chat.model && !this.models.some((m) => m.id === model))
+    ) {
+      if (fresh) this.close();
+      else this.idle();
+      throw Error(
+        !this.audio
+          ? 'This Antigravity connection does not advertise audio. Update the agent or send text instead.'
+          : signal?.aborted
+            ? 'Voice send cancelled'
+            : 'Model unavailable. Choose another model.',
+      );
+    }
+    this.send(prompt, model, voice);
+  }
+
+  send(prompt: string, model?: string, voice?: Recording) {
     if (this.busy || this.closed) throw Error('Wait for the current turn or cancel it');
     if (this.chat.awaitingPrompt) {
-      this.chat.title = prompt.slice(0, 65);
+      this.chat.title = prompt.trim().slice(0, 65) || 'Voice message';
       delete this.chat.awaitingPrompt;
     }
     delete this.chat.sleeping;
     this.chat.activeTurn = randomUUID();
     this.store.save(this.chat);
+    if (voice)
+      this.journal.append(
+        this.chat.id,
+        this.chat.activeTurn,
+        { type: 'voice', text: 'Voice message · ' + voice.seconds + ' s' },
+        voice,
+      );
     for (const text of chunks(prompt, 2000)) this.emit({ type: 'user', text });
     this.retainedBytes = 0;
     this.tools.clear();
     this.cancelling = false;
     this.arm(45000, 'Agent setup timed out. Check installation and sign-in.');
-    void this.run(prompt, model).catch(() =>
+    void this.run(prompt, model, voice).catch(() =>
       this.close(
         this.chat.agent === 'pi'
           ? 'Pi ACP request failed. Check Pi sign-in, adapter version, model and saved session availability.'
@@ -354,7 +418,7 @@ export class NativeSession {
       ),
     );
   }
-  private async run(prompt: string, model?: string) {
+  private async run(prompt: string, model?: string, voice?: Recording) {
     if (!this.conn) {
       model ||= this.chat.model;
       await this.open();
@@ -382,7 +446,18 @@ export class NativeSession {
     this.arm(2 * 60 * 60 * 1000, 'Turn timed out.');
     const result = await agent.request('session/prompt', {
       sessionId,
-      prompt: [{ type: 'text', text: prompt }],
+      prompt: [
+        ...(prompt.trim() ? [{ type: 'text' as const, text: prompt }] : []),
+        ...(voice
+          ? [
+              {
+                type: 'audio' as const,
+                mimeType: voice.mimeType,
+                data: Buffer.from(voice.bytes).toString('base64'),
+              },
+            ]
+          : []),
+      ],
     });
     if (this.closed) return;
     if (result.usage) this.emit({ type: 'usage', usage: result.usage });

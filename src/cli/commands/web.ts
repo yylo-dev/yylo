@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
+import { readVoice, playVoice } from './web-voice-http.js';
 import { NativeChats } from './web-acp.js';
 import { page } from './web-page.js';
 
@@ -405,11 +406,12 @@ export async function web(action: string) {
   const scriptHash = hash(page.split('<script>')[1]!.split('</script>')[0]!).toString('base64');
   const secret = key(),
     sessions = new Map<string, number>();
+  let uploads = 0;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      `default-src 'self'; media-src 'self' blob:; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     );
     const deny = (error?: 'invalid_password' | 'sign_in_required') => {
       res.writeHead(error === 'invalid_password' ? 401 : 403);
@@ -450,6 +452,65 @@ export async function web(action: string) {
       );
       return;
     }
+    const token = req.headers.cookie?.match(/(?:^|; *)yyweb=([a-f0-9]+)/)?.[1] || '';
+    const signedIn = () => (sessions.get(token) || 0) >= Date.now();
+    if (req.url?.startsWith('/voice?') && req.method === 'GET') {
+      if (
+        !signedIn() ||
+        req.headers['sec-fetch-site'] !== 'same-origin' ||
+        (req.headers.origin && req.headers.origin !== 'http://' + authority)
+      )
+        return deny();
+      const q = new URL(req.url, 'http://' + authority).searchParams;
+      const clip = native.journal.voice(q.get('id') || '', Number(q.get('seq')));
+      if (!clip) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      return playVoice(res, clip, req.headers.range);
+    }
+    if (req.url === '/voice' && req.method === 'POST') {
+      res.setHeader('Content-Type', 'application/json');
+      if (
+        req.headers.origin !== 'http://' + authority ||
+        !req.headers['content-type']?.startsWith('multipart/form-data;')
+      )
+        return deny();
+      if (!signedIn()) return deny('sign_in_required');
+      if (uploads >= 8) {
+        res.writeHead(429);
+        res.end(JSON.stringify({ error: 'Too many voice uploads. Try again.' }));
+        return;
+      }
+      uploads++;
+      const abort = new AbortController();
+      res.once('close', () => abort.abort());
+      try {
+        const { message: b, voice } = await readVoice(req);
+        if (!signedIn()) return deny('sign_in_required');
+        if (
+          b?.op !== 'send' ||
+          b.transport !== 'acp' ||
+          b.agent !== 'antigravity' ||
+          typeof b.folder !== 'string' ||
+          (b.id && typeof b.id !== 'string')
+        )
+          throw Error('Voice requires native Antigravity');
+        const record = b.id ? store.get(b.id) : undefined;
+        if (b.id && !record) throw Error('Unknown session');
+        const result = await native.dispatch(b, record, abort.signal, voice);
+        if (!signedIn()) return deny('sign_in_required');
+        res.end(JSON.stringify(result));
+      } catch (e) {
+        req.resume();
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: String(e).slice(0, 400) }));
+      } finally {
+        uploads--;
+      }
+      return;
+    }
     if (
       req.url !== '/api' ||
       req.method !== 'POST' ||
@@ -469,8 +530,7 @@ export async function web(action: string) {
         req.on('end', () => resolve(body));
         req.on('error', reject);
       });
-      const b = JSON.parse(raw),
-        token = req.headers.cookie?.match(/(?:^|; *)yyweb=([a-f0-9]+)/)?.[1] || '';
+      const b = JSON.parse(raw);
       if (b.op === 'login') {
         if (!timingSafeEqual(hash(String(b.password)), hash(password)))
           return deny('invalid_password');
@@ -483,7 +543,7 @@ export async function web(action: string) {
         res.end('{}');
         return;
       }
-      if ((sessions.get(token) || 0) < Date.now()) return deny('sign_in_required');
+      if (!signedIn()) return deny('sign_in_required');
       if (b.op === 'logout') {
         sessions.delete(token);
         res.end('{}');
@@ -492,7 +552,7 @@ export async function web(action: string) {
       const abort = new AbortController();
       res.once('close', () => abort.abort());
       const result = await dispatch(b, abort.signal);
-      if ((sessions.get(token) || 0) < Date.now()) return deny('sign_in_required');
+      if (!signedIn()) return deny('sign_in_required');
       res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode = 400;

@@ -77,6 +77,29 @@ authenticated HTTP long polling. Closing a tab leaves the agent running.
 Reopen the chat to see saved output and outstanding decisions. Scrolling back
 can pause live display. Use the history controls to return to the latest page.
 
+## Voice messages in native Antigravity chats
+
+Select the microphone in the composer and grant microphone access when your
+browser asks. Stop recording to listen, add an optional text message, then
+choose **Send** or **Discard**. The browser stops at one minute or when you
+hide the tab. Stopping never sends. Switching chats or reloading discards an
+unsent recording.
+
+Recording requires a secure browser context such as localhost and MediaRecorder
+with WebM/Opus or MP4 support. The server limits each clip to 2 MiB and checks
+its declared duration and container signature. It does not decode audio.
+Antigravity must advertise audio in ACP. The selected model must also accept
+audio. Pi and terminal chats do not offer recording.
+
+Sending gives the original audio to Antigravity over ACP. YYLO does not use a
+separate transcription service. Sent clips stay in the local web SQLite
+database alongside your history. Anyone signed in to that web server can play
+them. Closing an agent or letting it sleep does not erase recordings.
+
+After building, run `node scripts/test-web-voice.mjs` to exercise recording,
+playback and permissions with Chromium's synthetic microphone and a local ACP
+fixture. No physical microphone or provider account is required.
+
 ## Project shortcuts
 
 Choosing a project or conversation moves that project to the top across devices

@@ -1,3 +1,4 @@
+import type { Voice } from './web-voice.js';
 import type { Store } from './web-store.js';
 
 // Small immutable event pages keep large tool output off the replay path.
@@ -23,12 +24,18 @@ export class Journal {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS acp_events(
         chat TEXT, seq INTEGER, data TEXT NOT NULL, PRIMARY KEY(chat,seq));
+      CREATE TABLE IF NOT EXISTS acp_voice(chat TEXT, seq INTEGER, mimeType TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(chat,seq));
       CREATE TABLE IF NOT EXISTS acp_detail(
         chat TEXT, seq INTEGER, offset INTEGER, data TEXT NOT NULL, PRIMARY KEY(chat,seq,offset));
     `);
   }
 
-  append(id: string, turnId: string, event: Record<string, unknown>) {
+  voice(id: string, seq: number): Voice | undefined {
+    return this.store.db
+      .prepare('SELECT mimeType,bytes FROM acp_voice WHERE chat=? AND seq=?')
+      .get(id, seq);
+  }
+  append(id: string, turnId: string, event: Record<string, unknown>, voice?: Voice) {
     const db = this.store.db;
     const full = JSON.stringify(event, (key, value) => (key === '_meta' ? undefined : value));
     let data = full;
@@ -58,6 +65,13 @@ export class Journal {
         seq,
         JSON.stringify({ ...JSON.parse(data), turnId }),
       );
+      if (voice)
+        db.prepare('INSERT INTO acp_voice VALUES(?,?,?,?)').run(
+          id,
+          seq,
+          voice.mimeType,
+          voice.bytes,
+        );
       if (data !== full) {
         const insert = db.prepare('INSERT INTO acp_detail VALUES(?,?,?,?)');
         let offset = 0;

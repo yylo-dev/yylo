@@ -316,6 +316,16 @@ export const page = String.raw`<!doctype html>
       #compose:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 4px 18px #0000000a; }
       #prompt { outline: none; padding: 5px 6px 11px; line-height: 1.5; }
       #compose footer { gap: 7px; }
+      #mic { flex:none; padding:7px; color:var(--accent); }
+      #mic svg { display:block; }
+      #mic .square, #mic.recording .microphone { display:none; }
+      #mic.recording .square { display:block; }
+      #mic.recording { color:#fff; background:#ae293c; }
+      #recording { padding:6px; }
+      #recordStatus { overflow-wrap:anywhere; }
+      #preview, .native.voice audio { display:block; width:100%; max-width:360px; height:40px; }
+      .native.voice { margin-left:auto; max-width:360px; }
+      #compose:has(#mic:not([hidden])) footer { flex-wrap:wrap; }
       #composerHint { display: flex; gap: 10px; justify-content: space-between; max-width: 760px; margin: 7px auto 0; }
       #composerHint small { font-size: 12px; }
       #shortcut { text-align: right; }
@@ -487,6 +497,11 @@ export const page = String.raw`<!doctype html>
 
           <div id="notice" role="status"></div>
           <form id="compose">
+            <div id="recording" hidden>
+              <div class="row"><small id="recordStatus" class="grow"></small>
+                <button type="button" id="discard" aria-label="Discard recording">Discard</button></div>
+              <audio id="preview" aria-label="Voice message preview" controls hidden></audio>
+            </div>
             <textarea
               rows="1"
               id="prompt"
@@ -505,6 +520,12 @@ export const page = String.raw`<!doctype html>
                 </svg>Models</button
               ><label id="modelLabel" hidden><select id="nativeModel" aria-label="Model for next message"></select></label
               ><span class="grow"></span
+              ><button type="button" id="mic" hidden aria-label="Record voice message">
+                <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                  <g class="microphone" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                    <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/>
+                  </g><rect class="square" x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
+                </svg></button
               ><button type="button" id="stop" hidden>Stop</button
               ><button id="send" class="primary" aria-label="Send" title="Send">
                 <svg
@@ -664,12 +685,21 @@ export const page = String.raw`<!doctype html>
       function error(e) {
         $($('app').hidden ? 'authError' : 'notice').textContent = e.message;
       }
-      async function api(op, data = {}, signal) {
-        const r = await fetch('/api', {
+      const voice=YYNative.recorder(labels,message=>{$('notice').textContent=message;});
+      async function api(op, data = {}, signal, clip) {
+        let body=JSON.stringify({op,...data});
+        if(clip){
+          const form=new FormData();
+          form.append('message',body);
+          form.append('seconds',String(clip.seconds));
+          form.append('audio',clip.blob,'voice');
+          body=form;
+        }
+        const r = await fetch(clip?'/voice':'/api', {
           signal,
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op, ...data }),
+          headers: clip?{}:{ 'Content-Type': 'application/json' },
+          body,
         }).catch((e) => {
           if (signal?.aborted) throw e;
           throw Error('Cannot reach YYLO. Check yy web status and reopen the address it reports.');
@@ -678,6 +708,7 @@ export const page = String.raw`<!doctype html>
         if (op === 'login' && r.status === 401 && j?.error === 'invalid_password')
           throw Error('Incorrect password. Check the password file for this server with yy web status.');
         if (r.status === 403 && j?.error === 'sign_in_required') {
+          voice.clear();
           disconnect?.();
           disconnect = null;
           document.querySelectorAll('dialog[open]').forEach((d) => d.close());
@@ -784,12 +815,14 @@ export const page = String.raw`<!doctype html>
               ? 'Working…'
               : agent==='shell' ? 'Full shell access' : '';
         $('status').title = $('status').textContent;
-        $('prepare').hidden = !native || (!!current && (!offline || sleeping));
-        $('prepare').disabled = busy || sending || connecting;
+        $('prepare').hidden = voice.active || !native || (!!current && (!offline || sleeping));
+        voice.update(native && agent==='antigravity', sending || connecting || (busy && !voice.active));
+        input.required=!voice.clip;
+        $('prepare').disabled = busy || sending || connecting || voice.active;
         $('stop').textContent = preparing ? 'Cancel' : 'Stop';
         $('stop').hidden = !busy;
         $('disconnect').hidden = !native || !current || busy || offline || !nativeStatus;
-        $('send').disabled = connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
+        $('send').disabled = voice.capturing || connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
       }
       function defaults(f) {
         const p=projects.find(p=>p.folder===f);
@@ -914,6 +947,7 @@ export const page = String.raw`<!doctype html>
       input.oninput = resize;
       const draftKey=()=>current?.id||JSON.stringify([folder,agent,native]);
       function select(x,pref=x||defaults(folder),chosen=true) {
+        voice.clear();
         drafts.set(draftKey(),input.value);
         folder=pref.folder;
         agent=pref.agent;
@@ -1024,7 +1058,7 @@ export const page = String.raw`<!doctype html>
       };
       $('compose').onsubmit = async (e) => {
         e.preventDefault();
-        if (sending || $('send').disabled || !input.value.trim()) return;
+        if (sending || $('send').disabled || (!input.value.trim() && !voice.clip)) return;
         const v = revision,
           prompt = input.value;
         sending = true;
@@ -1041,7 +1075,8 @@ export const page = String.raw`<!doctype html>
             mode: agent === 'shell' ? 'advanced' : 'simple',
             prompt,
             fork: fork ? 'yes' : 'no',
-          });
+          },undefined,voice.clip);
+          if(v===revision)voice.clear();
           if (native && current?.id === j.id && v === revision) {
             sessionStorage.removeItem('yy.model.' + j.id);
             list().catch(error);
@@ -1072,10 +1107,12 @@ export const page = String.raw`<!doctype html>
         timer = setTimeout(() => list().catch(error), 180);
       };
       $('sync').onclick = () => list(true).catch(error);
-      $('logout').onclick = () =>
+      $('logout').onclick = () => {
+        voice.clear();labels();
         api('logout')
           .then(() => location.reload())
           .catch(error);
+      };
       async function boot() {
         await list(true);
         $('login').hidden = true;

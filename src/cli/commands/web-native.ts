@@ -21,6 +21,7 @@ type Page = {
 };
 type Api = <T>(op: string, data: Record<string, unknown>, signal?: AbortSignal) => Promise<T>;
 const byId = (id: string) => document.getElementById(id)!;
+export { recorder } from './web-recorder.js';
 export function connect(
   id: string,
   agent: string,
@@ -40,8 +41,11 @@ export function connect(
   const feed = byId('feed'),
     permissions = byId('permissions'),
     model = byId('nativeModel') as HTMLSelectElement;
-  const log = new Transcript(byId('messages'), agent, (seq, offset) =>
-    request('detail', { seq, offset }),
+  const log = new Transcript(
+    byId('messages'),
+    agent,
+    (seq, offset) => request('detail', { seq, offset }),
+    id,
   );
   const older = byId('older') as HTMLButtonElement,
     newer = byId('newer') as HTMLButtonElement,
@@ -254,6 +258,9 @@ export function connect(
   void follow();
   return () => {
     lifetime.abort();
+    byId('messages')
+      .querySelectorAll('audio')
+      .forEach((player) => player.pause());
     byId('connection').hidden = true;
     permissions.replaceChildren();
     model.onchange = null;

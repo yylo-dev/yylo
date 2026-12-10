@@ -366,3 +366,44 @@ it('does not apply immediate idle release during an active permission request', 
   await call('permission', id, { requestId: pending.permissions[0].requestId, optionId: '' });
   await until(id, (p) => p.sleeping);
 });
+
+it('keeps audio out of history pages and restores voice turns without replay', async () => {
+  vi.stubEnv('YYLO_WEB_ACP_IDLE_SECONDS', '0');
+  server = new NativeChats(store);
+  const voice = {
+    seconds: 1,
+    mimeType: 'audio/mp4' as const,
+    bytes: Buffer.from('private synthetic audio'),
+  };
+  const b = { op: 'send', agent: 'antigravity', folder: home, prompt: '' };
+  const { id } = (await server.dispatch(b, undefined, undefined, voice)) as { id: string };
+  const page = await until(id, (p) => p.sleeping);
+  const seq = page.events.find((e: any) => e.type === 'voice').seq;
+  expect(JSON.stringify(page)).toContain('Received audio/mp4 23 bytes · voice only');
+  expect(JSON.stringify(page)).not.toContain(voice.bytes.toString('base64'));
+  expect(Buffer.from(server.journal.voice(id, seq)!.bytes)).toEqual(voice.bytes);
+  expect(server.journal.voice('other', seq)).toBeUndefined();
+  await server.dispatch({ ...b, prompt: 'caption' }, store.get(id), undefined, voice);
+  const next = await until(id, (p) => p.sleeping);
+  expect(JSON.stringify(next)).toContain('23 bytes · caption');
+  expect(next.events.filter((e: any) => e.type === 'voice')).toHaveLength(2);
+});
+it('rejects Pi and rechecks advertised audio after reconnect before storing a recording', async () => {
+  const voice = { seconds: 1, mimeType: 'audio/webm' as const, bytes: Buffer.from('private') };
+  const b = { op: 'send', folder: home, prompt: '' };
+  await expect(server.dispatch({ ...b, agent: 'pi' }, undefined, undefined, voice)).rejects.toThrow(
+    /Antigravity/,
+  );
+  const id = await start('antigravity');
+  await until(id);
+  await call('close', id);
+  vi.stubEnv('YY_TEST_NO_AUDIO', '1');
+  await expect(
+    server.dispatch({ ...b, agent: 'antigravity' }, undefined, undefined, voice),
+  ).rejects.toThrow(/advertise audio/);
+  expect(store.list('').items).toHaveLength(1);
+  await expect(server.dispatch(b, store.get(id), undefined, voice)).rejects.toThrow(
+    /advertise audio/,
+  );
+  expect((await call('events', id)).events.some((e: any) => e.type === 'voice')).toBe(false);
+});
