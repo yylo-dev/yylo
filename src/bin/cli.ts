@@ -11,7 +11,7 @@ import { inspect } from 'node:util';
 inspect.defaultOptions.maxStringLength = Infinity;
 inspect.defaultOptions.breakLength = Infinity;
 
-import { Command, Option, CommanderError } from 'commander';
+import { Command, Help, Option, CommanderError } from 'commander';
 import chalk from 'chalk';
 import { EXIT_CODES, isCLIError } from '../cli/types.js';
 import type { SubagentType } from '../types/index.js';
@@ -394,14 +394,6 @@ function setupGlobalOptions(program: Command): void {
       return;
     }
     handleCLIError(err, 0);
-  });
-
-  // Custom help formatting
-  program.configureHelp({
-    sortSubcommands: true,
-    subcommandTerm: (cmd) => cmd.name() + ' ' + cmd.usage(),
-    commandUsage: (cmd) => cmd.name() + ' ' + cmd.usage(),
-    commandDescription: (cmd) => cmd.description(),
   });
 }
 
@@ -2152,7 +2144,8 @@ function registerRootHelpText(program: Command): void {
   program.addHelpText(
     'before',
     `
-${chalk.blue.bold('🎯 YYLO')} - TypeScript CLI for AI Subagent Orchestration
+${chalk.blue.bold('🎯 YYLO')} — Agent Harness for Pi, Antigravity, Claude Code & Codex
+Bring your own subscription. Workflows, Web, and Ledger without vendor lock-in.
 
 `,
   );
@@ -2161,131 +2154,46 @@ ${chalk.blue.bold('🎯 YYLO')} - TypeScript CLI for AI Subagent Orchestration
     'after',
     `
 ${chalk.blue.bold('Examples:')}
-  ${chalk.gray('# Local browser chat with named projects and saved sessions')}
+  ${chalk.gray('# Run coding agents with your own subscription (official backends)')}
+  ypl 'Summarize this repository'               ${chalk.gray('# interactive Pi (yy pi --live)')}
+  ygl 'Explain the test suite'                  ${chalk.gray('# Antigravity with Pi UI')}
+  ygg 'List the main modules'                   ${chalk.gray('# Antigravity answer to stdout')}
+  yy claude 'Review the recent git diff'        ${chalk.gray('# Claude Code')}
+  yy codex 'Write unit tests for src/utils.ts'  ${chalk.gray('# Codex')}
+
+  ${chalk.gray('# Local browser UI (Pi & Antigravity ACP chats, projects, tmux)')}
   yy web enable
   yy web --help
 
-  ${chalk.gray('# Initialize new project (interactive mode)')}
-  yylo init
+  ${chalk.gray('# Repeatable multi-agent workflows')}
+  yy loop -n 3 --step 'yy pi "Implement next increment"' --step 'npm test'
 
-  ${chalk.gray('# Initialize with inline mode (automation-friendly)')}
-  yylo init 'Build a REST API' --subagent claude --git-repo https://github.com/user/repo
+  ${chalk.gray('# Git-native source of truth (tasks, wikis, workflows, artifacts)')}
+  yy ledger list --status todo --format table
+  yy ledger create --title 'Add tests' --body 'Cover auth edge cases'
 
-  ${chalk.gray('# Start execution using .juno_task/init.md')}
-  yylo start
+  ${chalk.gray('# Continue or branch sessions')}
+  yy continue 'Implement the next step'
+  yy clone --name exp-a 'Explore approach A' && yy branches
 
-  ${chalk.gray('# AI-powered testing')}
-  yylo test --generate --run
-  yylo test src/utils.ts --subagent claude
-  yylo test --analyze --coverage
+  ${chalk.gray('# Shell-safe prompts (use single quotes, -f, or stdin for backticks/$())')}
+  yy pi -f prompt.md
+  echo 'Analyze this codebase' | yy -s claude
 
-  ${chalk.gray('# Quick execution with Claude')}
-  yylo claude 'Analyze this codebase and suggest improvements'
+  ${chalk.gray('# Initialize workspace & inspect health')}
+  yy init --mode simple
+  yy doctor workspace
 
-  ${chalk.gray('# Antigravity over ACP')}
-  yy antigravity 'Explain the test suite'
-  ygg 'Explain the test suite'     # write the answer to stdout
-  ygl                              # use Pi as the Antigravity UI
+${chalk.blue.bold('Key Environment Variables:')}
+  YYLO_SUBAGENT       Default backend (pi, antigravity, claude, codex)
+  YYLO_CONFIG         Configuration file path
+  YYLO_VERBOSE        Verbosity (0/1/2 or false/true, default: 1)
+  YYLO_ON_HOURLY_LIMIT  Quota limit behavior (wait/raise)
+  NO_COLOR            Disable colored output
 
-  ${chalk.gray('# Short aliases')}
-  yy pi --live 'hello'
-  ypl 'hello'     ${chalk.gray('# same as: yy pi --live hello')}
-
-  ${chalk.gray('# Pipe prompt via stdin (heredoc, pipe, redirect)')}
-  echo 'Analyze this codebase' | yylo -s claude
-  yylo -s claude << 'EOF'
-  Analyze this codebase and suggest improvements
-  EOF
-
-  ${chalk.gray('# Shell safety')}
-  ${chalk.gray('Use single quotes or -f/stdin when prompts include backticks or $()')}
-
-  ${chalk.gray('# Prompt-time command substitution (per iteration)')}
-  yylo claude -p "Status: !'git status --short'"
-  yylo claude -i 3 -p "Recent commits:\n!\`\`\`git log -n 5 --oneline\`\`\`"
-
-  ${chalk.gray('# Interactive project setup')}
-  yylo init --interactive
-
-  ${chalk.gray('# Continue the last session without retyping settings')}
-  yylo continue 'Implement the next step'
-  yylo continue -p 'Continue from here'
-
-  ${chalk.gray('# Clone Pi sessions for independent branches')}
-  yylo clone 'Explore approach A'
-  yylo clone --name C 'Explore C'
-  yylo clone --from C --name M 'Explore M'
-  yylo --resume <session-id> --clone '@@close_loop'  ${chalk.gray('# explicit id fork')}
-  yylo branches
-  yylo switch C
-  yylo continue --clone 'Explore approach B'
-  yylo --resume <session-id> --clone 'Explore approach C'
-
-  ${chalk.gray('# Force-refresh installed project scripts from the current package')}
-  yylo scripts update --force
-  yylo install-scripts --force
-
-  ${chalk.gray('# Query continue scope hash/status for scripts')}
-  yylo continue-scope --json
-  yylo continue-scope A1B2C3 --json
-
-  ${chalk.gray('# Manage sessions')}
-  yylo session list
-  yylo session info abc123
-
-  ${chalk.gray('# Enable feedback collection globally')}
-  yylo --enable-feedback start
-
-  ${chalk.gray('# Collect feedback')}
-  yylo feedback --interactive
-
-  ${chalk.gray('# Import Codex auth into Pi auth.json')}
-  yylo auth import-codex
-
-  ${chalk.gray('# Set subagent-specific default models')}
-  yylo pi set-default-model :api-codex
-  yylo claude set-default-model :opus
-
-  ${chalk.gray('# Setup Git repository')}
-  yylo setup-git https://github.com/yylo-dev/yylo
-
-  ${chalk.gray('# Verbose is ON by default. Disable with:')}
-  yylo -v false -s claude 'prompt'
-  yylo -v 0 -s claude 'prompt'
-  yylo -v no -s claude 'prompt'
-
-  ${chalk.gray('# Quiet mode (suppress agent output and hooks):')}
-  yylo --quiet -s claude 'prompt'
-  yylo --silent -s claude 'prompt'
-
-${chalk.blue.bold('Environment Variables:')}
-  YYLO_SUBAGENT              Default subagent (claude, cursor, codex, gemini, pi, antigravity)
-  YYLO_CONFIG                Configuration file path
-  YYLO_VERBOSE               Verbose output (true/false/0/1/no/yes, default: true)
-  YYLO_ENABLE_FEEDBACK       Enable concurrent feedback collection (true/false)
-  YYLO_MCP_TIMEOUT           Operation timeout in milliseconds
-  YYLO_ON_HOURLY_LIMIT       Behavior when quota limit reached (wait/raise)
-  JUNO_INTERACTIVE_FEEDBACK_MODE  Enable interactive feedback mode (true/false)
-  NO_COLOR                        Disable colored output (standard)
-
-${chalk.blue.bold('Env File Bootstrap:')}
-  Auto-creates ${chalk.cyan('.env.yylo')} in project root and loads it on startup.
-  (Python virtual environment path is ${chalk.cyan('.venv_juno')}; this is separate from env files.)
-  Configure custom env file in ${chalk.cyan('.juno_task/config.json')}:
-    ${chalk.gray('"envFilePath": ".env.local", "envFileCopied": true')}
-
-${chalk.blue.bold('Prompt Macros (@@key):')}
-  Define reusable prompt macros in ${chalk.cyan('.juno_task/config.json')} under ${chalk.cyan('promptMacros')}.
-  Example: ${chalk.gray('"promptMacros": {"global": {"git": "commit changes", "spec": {"path": "prompts/spec.md"}}, "local": {"ship": "run tests then @@git"}, "maxDepth": 10}')}
-  Values can be strings or {path}/{text}; relative paths resolve from the project working directory.
-  Local keys override global keys. Default order is before command substitution.
-
-${chalk.blue.bold('Configuration:')}
-  Configuration can be specified via:
-  1. Command line arguments (highest priority)
-  2. Environment variables
-  3. Configuration files (.json, .toml, pyproject.toml)
-  4. Built-in defaults (lowest priority)
+${chalk.blue.bold('More Help:')}
+  Run ${chalk.cyan('yy <command> --help')} for command-specific options and model shortcuts.
+  Run ${chalk.cyan('yy help')} for an interactive quick reference and troubleshooting guide.
 
 ${chalk.blue.bold('Support:')}
   Documentation: https://github.com/yylo-dev/yylo#readme
@@ -2297,13 +2205,189 @@ ${chalk.blue.bold('Support:')}
   );
 }
 
+const ROOT_COMMAND_GROUPS: Array<{ title: string; names: string[] }> = [
+  {
+    title: 'Backends & Agent Sessions',
+    names: [
+      'pi',
+      'antigravity',
+      'claude',
+      'codex',
+      'cc',
+      'start',
+      'continue',
+      'clone',
+      'branches',
+      'switch',
+      'continue-scope',
+      'continuity',
+      'session',
+    ],
+  },
+  {
+    title: 'Web & Terminal',
+    names: ['web', 'tmux', 'logs', 'view-log'],
+  },
+  {
+    title: 'Workflows, Tasks & Source of Truth',
+    names: ['ledger', 'wiki', 'loop', 'task', 'merge', 'benchmark', 'evidence', 'watch', 'test'],
+  },
+  {
+    title: 'Workspace & Setup',
+    names: [
+      'init',
+      'doctor',
+      'info',
+      'where',
+      'skills',
+      'scripts',
+      'install-scripts',
+      'services',
+      'auth',
+      'integration',
+      'setup-git',
+      'completion',
+      'capabilities',
+      'feedback',
+      'help',
+    ],
+  },
+  {
+    title: 'Compatibility & Migration',
+    names: ['kanban', 'migrate', 'lifecycle'],
+  },
+];
+
+const CORE_ROOT_OPTIONS = new Set([
+  '--version',
+  '--help',
+  '--subagent',
+  '--model',
+  '--prompt',
+  '--prompt-file',
+  '--thinking',
+  '--resume',
+  '--continue',
+  '--clone',
+  '--cwd',
+  '--max-iterations',
+  '--interactive',
+  '--verbose',
+  '--quiet',
+]);
+
+function configureRootHelpLayout(program: Command): void {
+  program.configureHelp({
+    sortSubcommands: true,
+    subcommandTerm: (cmd) => cmd.name() + ' ' + cmd.usage(),
+    commandUsage: (cmd) => cmd.name() + ' ' + cmd.usage(),
+    commandDescription: (cmd) => cmd.description(),
+    formatHelp(cmd, helper) {
+      // Keep default Commander formatting for subcommands.
+      if (cmd !== program) {
+        return Help.prototype.formatHelp.call(helper, cmd, helper);
+      }
+
+      const termWidth = helper.padWidth(cmd, helper);
+      const helpWidth = helper.helpWidth || 0;
+      const itemIndentWidth = 2;
+      const itemSeparatorWidth = 2;
+
+      const formatItem = (term: string, description: string): string => {
+        if (description) {
+          const fullText = `${term.padEnd(termWidth + itemSeparatorWidth)}${description}`;
+          return helper.wrap(fullText, helpWidth - itemIndentWidth, termWidth + itemSeparatorWidth);
+        }
+        return term;
+      };
+
+      const formatList = (textArray: string[]): string =>
+        textArray.join('\n').replace(/^/gm, ' '.repeat(itemIndentWidth));
+
+      const output: string[] = [`Usage: ${helper.commandUsage(cmd)}`, ''];
+
+      const commandDescription = helper.commandDescription(cmd);
+      if (commandDescription.length > 0) {
+        output.push(helper.wrap(commandDescription, helpWidth, 0), '');
+      }
+
+      const argumentList = helper.visibleArguments(cmd).map((argument) =>
+        formatItem(helper.argumentTerm(argument), helper.argumentDescription(argument)),
+      );
+      if (argumentList.length > 0) {
+        output.push('Arguments:', formatList(argumentList), '');
+      }
+
+      // Group commands by developer workflow while preserving every visible command.
+      const visibleCommands = helper.visibleCommands(cmd);
+      if (visibleCommands.length > 0) {
+        const byName = new Map<string, Command>();
+        for (const sub of visibleCommands) {
+          byName.set(sub.name(), sub);
+        }
+        const seen = new Set<string>();
+        output.push('Commands:');
+
+        for (const group of ROOT_COMMAND_GROUPS) {
+          const items: string[] = [];
+          for (const name of group.names) {
+            const sub = byName.get(name);
+            if (!sub || seen.has(name)) continue;
+            seen.add(name);
+            items.push(formatItem(helper.subcommandTerm(sub), helper.subcommandDescription(sub)));
+          }
+          if (items.length > 0) {
+            output.push(`  ${chalk.bold(group.title)}`);
+            output.push(formatList(items), '');
+          }
+        }
+
+        const remaining = visibleCommands
+          .filter((sub) => !seen.has(sub.name()))
+          .map((sub) => formatItem(helper.subcommandTerm(sub), helper.subcommandDescription(sub)));
+        if (remaining.length > 0) {
+          output.push(`  ${chalk.bold('Other Commands')}`);
+          output.push(formatList(remaining), '');
+        }
+      }
+
+      // Separate core everyday options from advanced options.
+      const visibleOptions = helper.visibleOptions(cmd);
+      if (visibleOptions.length > 0) {
+        const coreOpts: string[] = [];
+        const advancedOpts: string[] = [];
+        for (const option of visibleOptions) {
+          const line = formatItem(helper.optionTerm(option), helper.optionDescription(option));
+          if (option.long && CORE_ROOT_OPTIONS.has(option.long)) {
+            coreOpts.push(line);
+          } else {
+            advancedOpts.push(line);
+          }
+        }
+        output.push('Options:');
+        if (coreOpts.length > 0) {
+          output.push(`  ${chalk.bold('Core')}`);
+          output.push(formatList(coreOpts), '');
+        }
+        if (advancedOpts.length > 0) {
+          output.push(`  ${chalk.bold('Advanced & Automation')}`);
+          output.push(formatList(advancedOpts), '');
+        }
+      }
+
+      return output.join('\n');
+    },
+  });
+}
+
 function configureCommandSurface(program: Command): void {
   program
     .name('yylo')
-    .description('TypeScript implementation of yylo CLI tool for AI subagent orchestration')
+    .description('Agent Harness for Pi, Antigravity, Claude Code & Codex — with Workflows, Web, and Ledger')
     .version(VERSION, '-V, --version', 'Display version information')
     .helpOption('-h, --help', 'Display help information');
   setupGlobalOptions(program);
+  configureRootHelpLayout(program);
   configureInitCommand(program);
   configureStartCommand(program);
   configureTestCommand(program);
