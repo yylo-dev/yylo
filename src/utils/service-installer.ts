@@ -14,7 +14,6 @@ export class ServiceInstaller {
   private static readonly REQUIRED_SCRIPTS = [
     'codex.py',
     'claude.py',
-    'gemini.py',
     'pi.py',
     'antigravity.py',
     'antigravity-acp.mjs',

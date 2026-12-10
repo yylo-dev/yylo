@@ -102,8 +102,6 @@ describe('Configuration Module', () => {
       expect(DEFAULT_CONFIG.logLevel).toBe('info');
       expect(DEFAULT_CONFIG.verbose).toBe(1);
       expect(DEFAULT_CONFIG.quiet).toBe(false);
-      expect(DEFAULT_CONFIG.mcpTimeout).toBe(43200000); // 12 hours in milliseconds
-      expect(DEFAULT_CONFIG.mcpRetries).toBe(3);
       expect(DEFAULT_CONFIG.interactive).toBe(true);
       expect(DEFAULT_CONFIG.headlessMode).toBe(false);
       expect(DEFAULT_CONFIG.workingDirectory).toBe(process.cwd());
@@ -190,8 +188,6 @@ describe('Configuration Module', () => {
         logLevel: 'debug',
         verbose: 1,
         quiet: false,
-        mcpTimeout: 45000,
-        mcpRetries: 5,
         interactive: false,
         headlessMode: true,
         headlessUi: { turnCostDisplayThresholdUsd: 0.5 },
@@ -482,42 +478,6 @@ describe('Configuration Module', () => {
       expect(() => validateConfig(invalidConfig)).toThrow(/defaultMaxIterations/);
     });
 
-    it('should reject invalid timeout values', () => {
-      const invalidConfig = {
-        ...DEFAULT_CONFIG,
-        mcpTimeout: 500, // Too low
-      };
-
-      expect(() => validateConfig(invalidConfig)).toThrow(/mcpTimeout/);
-    });
-
-    it('should reject timeout too high', () => {
-      const invalidConfig = {
-        ...DEFAULT_CONFIG,
-        mcpTimeout: 90000000, // Too high (exceeds 86400000 max = 24 hours)
-      };
-
-      expect(() => validateConfig(invalidConfig)).toThrow(/mcpTimeout/);
-    });
-
-    it('should reject invalid retry count', () => {
-      const invalidConfig = {
-        ...DEFAULT_CONFIG,
-        mcpRetries: -1,
-      };
-
-      expect(() => validateConfig(invalidConfig)).toThrow(/mcpRetries/);
-    });
-
-    it('should reject retries too high', () => {
-      const invalidConfig = {
-        ...DEFAULT_CONFIG,
-        mcpRetries: 15,
-      };
-
-      expect(() => validateConfig(invalidConfig)).toThrow(/mcpRetries/);
-    });
-
     it('should reject extra properties', () => {
       const invalidConfig = {
         ...DEFAULT_CONFIG,
@@ -532,7 +492,6 @@ describe('Configuration Module', () => {
         ...DEFAULT_CONFIG,
         defaultModel: 'gpt-4',
         logFile: '/var/log/juno.log',
-        mcpServerPath: '/usr/bin/mcp-server',
       };
 
       expect(() => validateConfig(configWithOptionals)).not.toThrow();
@@ -713,16 +672,14 @@ describe('Configuration Module', () => {
 
     it('should parse numeric environment variables (YYLO)', () => {
       process.env.YYLO_DEFAULT_MAX_ITERATIONS = '75';
-      process.env.YYLO_MCP_TIMEOUT = '45000';
-      process.env.YYLO_MCP_RETRIES = '5';
+      process.env.YYLO_HOOK_COMMAND_TIMEOUT = '45000';
 
       const loader = new ConfigLoader(tempDir);
       loader.fromEnvironment();
       const config = loader.merge();
 
       expect(config.defaultMaxIterations).toBe(75);
-      expect(config.mcpTimeout).toBe(45000);
-      expect(config.mcpRetries).toBe(5);
+      expect(config.hookCommandTimeout).toBe(45000);
     });
 
     it('should parse string environment variables (YYLO)', () => {
@@ -1056,7 +1013,6 @@ logLevel: info
         workingDirectory: './relative/path',
         sessionDirectory: '../sessions',
         logFile: 'logs/app.log',
-        mcpServerPath: './bin/server',
       };
 
       const loader = new ConfigLoader(tempDir);
@@ -1066,7 +1022,6 @@ logLevel: info
       expect(path.isAbsolute(config.workingDirectory)).toBe(true);
       expect(path.isAbsolute(config.sessionDirectory)).toBe(true);
       expect(config.logFile && path.isAbsolute(config.logFile)).toBe(true);
-      expect(config.mcpServerPath && path.isAbsolute(config.mcpServerPath)).toBe(true);
     });
 
     it('should preserve absolute paths', async () => {
@@ -1762,12 +1717,13 @@ logLevel: info
       Object.entries(ENV_VAR_MAPPING).forEach(([envVar, configKey]) => {
         switch (configKey) {
           case 'defaultSubagent':
-            process.env[envVar] = 'gemini';
+            process.env[envVar] = 'pi';
             break;
           case 'defaultMaxIterations':
-          case 'mcpTimeout':
-          case 'mcpRetries':
             process.env[envVar] = '42';
+            break;
+          case 'hookCommandTimeout':
+            process.env[envVar] = '45000';
             break;
           case 'verbose':
           case 'quiet':
@@ -1788,10 +1744,9 @@ logLevel: info
       loader.fromEnvironment();
       const config = loader.merge();
 
-      expect(config.defaultSubagent).toBe('gemini');
+      expect(config.defaultSubagent).toBe('pi');
       expect(config.defaultMaxIterations).toBe(42);
-      expect(config.mcpTimeout).toBe(42);
-      expect(config.mcpRetries).toBe(42);
+      expect(config.hookCommandTimeout).toBe(45000);
       expect(config.verbose).toBe(1);
       expect(config.quiet).toBe(true);
       expect(config.interactive).toBe(true);
@@ -1800,7 +1755,6 @@ logLevel: info
       expect(config.workingDirectory).toBe('/test/workingDirectory');
       expect(config.sessionDirectory).toBe('/test/sessionDirectory');
       expect(config.logFile).toBe('/test/logFile');
-      expect(config.mcpServerPath).toBe('/test/mcpServerPath');
     });
 
     it('should handle config file format detection edge cases', () => {
@@ -1875,20 +1829,20 @@ logLevel: info
         defaultSubagent: 'claude',
         logLevel: 'info',
         verbose: 0,
-        mcpTimeout: 25000,
+        defaultMaxIterations: 10,
       };
       const configPath = path.join(tempDir, 'complex.json');
       await fs.writeJson(configPath, fileConfig);
 
       // Set some environment variables
-      process.env.YYLO_DEFAULT_SUBAGENT = 'cursor';
+      process.env.YYLO_DEFAULT_SUBAGENT = 'codex';
       process.env.YYLO_VERBOSE = 'true';
-      process.env.YYLO_MCP_RETRIES = '5';
+      process.env.YYLO_HOOK_COMMAND_TIMEOUT = '25000';
 
       // Create CLI config
       const cliConfig = {
         logLevel: 'debug',
-        mcpTimeout: 60000,
+        defaultMaxIterations: 20,
         quiet: true,
       };
 
@@ -1899,18 +1853,17 @@ logLevel: info
       const config = loader.merge();
 
       // Verify precedence: CLI > ENV > FILE > DEFAULTS
-      expect(config.defaultSubagent).toBe('cursor'); // ENV overrides FILE
+      expect(config.defaultSubagent).toBe('codex'); // ENV overrides FILE
       expect(config.logLevel).toBe('debug'); // CLI overrides all
       expect(config.verbose).toBe(1); // ENV overrides FILE
-      expect(config.mcpTimeout).toBe(60000); // CLI overrides all
-      expect(config.mcpRetries).toBe(5); // ENV (no conflicts)
+      expect(config.defaultMaxIterations).toBe(20); // CLI overrides all
+      expect(config.hookCommandTimeout).toBe(25000); // ENV (no conflicts)
       expect(config.quiet).toBe(true); // CLI (no conflicts)
-      expect(config.defaultMaxIterations).toBe(DEFAULT_CONFIG.defaultMaxIterations); // DEFAULT
     });
 
     it('should validate schema with all possible valid configurations', () => {
       // Test all valid subagent types
-      const subagentTypes = ['claude', 'cursor', 'codex', 'gemini', 'pi'] as const;
+      const subagentTypes = ['claude', 'codex', 'pi', 'antigravity'] as const;
       subagentTypes.forEach((subagent) => {
         const config = { ...DEFAULT_CONFIG, defaultSubagent: subagent };
         expect(() => validateConfig(config)).not.toThrow();
@@ -1946,10 +1899,8 @@ logLevel: info
       const boundaryConfigs = [
         { ...DEFAULT_CONFIG, defaultMaxIterations: 1 }, // Minimum
         { ...DEFAULT_CONFIG, defaultMaxIterations: 1000 }, // Maximum
-        { ...DEFAULT_CONFIG, mcpTimeout: 1000 }, // Minimum
-        { ...DEFAULT_CONFIG, mcpTimeout: 300000 }, // Maximum
-        { ...DEFAULT_CONFIG, mcpRetries: 0 }, // Minimum
-        { ...DEFAULT_CONFIG, mcpRetries: 10 }, // Maximum
+        { ...DEFAULT_CONFIG, hookCommandTimeout: 1000 }, // Minimum
+        { ...DEFAULT_CONFIG, hookCommandTimeout: 3600000 }, // Maximum
       ];
 
       boundaryConfigs.forEach((config) => {
@@ -2059,29 +2010,29 @@ mcpServerPath: "/usr/local/bin/mcp-server"
 
     it('should handle loadAll with all parameters', async () => {
       const fileConfig = {
-        defaultSubagent: 'gemini',
+        defaultSubagent: 'pi',
         logLevel: 'warn',
       };
       const configPath = path.join(tempDir, 'yylo.config.json');
       await fs.writeJson(configPath, fileConfig);
 
       process.env.YYLO_VERBOSE = 'true';
-      process.env.YYLO_MCP_TIMEOUT = '50000';
+      process.env.YYLO_HOOK_COMMAND_TIMEOUT = '50000';
 
       const cliOverrides = {
         quiet: true,
-        mcpRetries: 8,
+        defaultMaxIterations: 8,
       };
 
       const loader = new ConfigLoader(tempDir);
       const config = await loader.loadAll(cliOverrides);
 
-      expect(config.defaultSubagent).toBe('gemini');
+      expect(config.defaultSubagent).toBe('pi');
       expect(config.logLevel).toBe('warn');
       expect(config.verbose).toBe(1);
-      expect(config.mcpTimeout).toBe(50000);
+      expect(config.hookCommandTimeout).toBe(50000);
       expect(config.quiet).toBe(true);
-      expect(config.mcpRetries).toBe(8);
+      expect(config.defaultMaxIterations).toBe(8);
     });
   });
 });

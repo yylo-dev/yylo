@@ -680,9 +680,7 @@ export class ShellBackend implements Backend {
     // Map tool names to subagent types
     const toolMapping: Record<string, string> = {
       claude_subagent: 'claude',
-      cursor_subagent: 'cursor',
       codex_subagent: 'codex',
-      gemini_subagent: 'gemini',
       pi_subagent: 'pi',
       antigravity_subagent: 'antigravity',
     };
@@ -697,7 +695,6 @@ export class ShellBackend implements Backend {
     const possibleNames = [
       `${subagent}.py`, // Subagent-specific Python script (e.g. claude.py, codex.py)
       `${subagent}.sh`, // Subagent-specific shell script
-      ...(subagent === 'cursor' ? ['claude.py'] : []), // Cursor uses the Claude service wrapper
       `subagent.py`, // Generic Python script (fallback)
       `subagent.sh`, // Generic shell script (fallback)
     ];
@@ -790,7 +787,6 @@ export class ShellBackend implements Backend {
     return new Promise(async (resolve, reject) => {
       const startTime = Date.now();
       const isPython = scriptPath.endsWith('.py');
-      const isGemini = subagentType === 'gemini';
       const promptTransport = await this.preparePromptTransport(
         request.arguments?.instruction,
         isPython,
@@ -819,10 +815,6 @@ export class ShellBackend implements Backend {
       // even when scripts run under piped stdio in headless mode.
       if (isPython) {
         env.PYTHONUNBUFFERED = '1';
-      }
-
-      if (isGemini) {
-        env.GEMINI_OUTPUT_FORMAT = env.GEMINI_OUTPUT_FORMAT || 'stream-json';
       }
 
       // Capture file for structured subagent responses (claude.py, pi.py, codex.py support)
@@ -856,11 +848,6 @@ export class ShellBackend implements Backend {
       // For Python scripts, add the model as -m argument if provided
       if (isPython && request.arguments?.model) {
         args.push('-m', String(request.arguments.model));
-      }
-
-      // For Gemini, force stream-json output format by default to preserve headless parity
-      if (isPython && isGemini) {
-        args.push('--output-format', env.GEMINI_OUTPUT_FORMAT || 'stream-json');
       }
 
       // For Python scripts (other than antigravity), add the agents/tool restriction flags

@@ -364,7 +364,6 @@ export class ProjectStateCompletion {
       'model',
       'maxIterations',
       'logLevel',
-      'mcpServerPath',
       'sessionDir',
       'templateDir',
       'gitUrl',
@@ -928,9 +927,9 @@ complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'session' -d 'Manage
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'setup-git' -d 'Configure Git repository'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'completion' -d 'Manage shell completion'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'claude' -d 'Execute with Claude'
-complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'cursor' -d 'Execute with Cursor'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'codex' -d 'Execute with Codex'
-complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'gemini' -d 'Execute with Gemini'
+complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'pi' -d 'Execute with Pi'
+complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'antigravity' -d 'Execute with Antigravity'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'antigravity' -d 'Execute with Antigravity over ACP'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'pi' -d 'Execute with Pi'
 complete -c ${commandName} -f -n '__fish_use_subcommand' -a 'loop' -d 'Repeat ordered shell commands'

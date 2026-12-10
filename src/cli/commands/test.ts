@@ -96,20 +96,10 @@ const TEST_SUBAGENT_SPECIALIZATIONS: Record<SubagentType, {
     bestFor: ['complex-systems', 'integration-tests', 'architecture-validation'],
     capabilities: ['semantic-analysis', 'dependency-mapping', 'contract-testing'],
   },
-  cursor: {
-    strengths: ['code-centric', 'debugging', 'optimization'],
-    bestFor: ['unit-tests', 'component-tests', 'performance-tests'],
-    capabilities: ['static-analysis', 'edge-cases', 'performance-profiling'],
-  },
   codex: {
     strengths: ['versatile', 'general-purpose', 'quick-generation'],
     bestFor: ['basic-tests', 'boilerplate', 'simple-scenarios'],
     capabilities: ['template-filling', 'pattern-matching', 'basic-scenarios'],
-  },
-  gemini: {
-    strengths: ['creative', 'alternative-approaches', 'edge-cases'],
-    bestFor: ['edge-case-testing', 'security-tests', 'unusual-scenarios'],
-    capabilities: ['unusual-scenarios', 'security-analysis', 'stress-testing'],
   },
   antigravity: {
     strengths: ['Repository exploration', 'Implementation review'],

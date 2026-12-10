@@ -182,48 +182,6 @@ You can override these by providing the `--tool` argument:
 ~/.yylo/services/claude.py -p "Safe operation" --tool Read --tool Write
 ```
 
-### gemini.py
-
-Headless wrapper for Gemini CLI with shorthand model support and JSON/text output normalization.
-
-#### Features
-
-- Headless execution via `--prompt/-p` or `--prompt-file`
-- Shorthand model aliases (`:pro`, `:flash`, `:pro-3`, `:flash-3`, `:pro-2.5`, `:flash-2.5`)
-- Streaming JSON output normalization (default `--output-format stream-json`)
-- Auto-approval for headless mode (defaults to `--yolo` when no approval mode is provided)
-- Fails fast when `GEMINI_API_KEY` is missing to prevent confusing CLI errors
-- Optional directory inclusion (`--include-directories`) and debug passthrough
-
-#### Usage
-
-```bash
-# Basic headless run with shorthand model (stream-json output is default)
-~/.yylo/services/gemini.py -p "Summarize the README" -m :pro-3
-
-# Include project context and enable debug logging
-~/.yylo/services/gemini.py -p "Audit the project" --include-directories src,docs --debug
-
-# Auto-approve actions explicitly (default when no approval mode provided)
-~/.yylo/services/gemini.py -p "Refactor the code" --yolo
-
-# Emit non-streaming JSON if needed
-~/.yylo/services/gemini.py -p "Quick JSON response" --output-format json
-```
-
-#### Arguments
-
-- `-p, --prompt <text>`: Prompt text (required, mutually exclusive with --prompt-file)
-- `-pp, --prompt-file <path>`: Path to prompt file (required if no --prompt)
-- `--cd <path>`: Project path (default: current directory)
-- `-m, --model <name>`: Gemini model (supports shorthand aliases)
-- `--output-format <stream-json|json|text>`: Output format (default: stream-json)
-- `--include-directories <list>`: Comma-separated directories to include
-- `--approval-mode <mode>`: Approval mode (e.g., auto_edit). If omitted, `--yolo` is applied for headless automation.
-- `--yolo`: Auto-approve actions (non-interactive)
-- `--debug`: Enable Gemini CLI debug output
-- `--verbose`: Print the constructed command before execution
-
 ### pi.py
 
 A wrapper for the Pi coding agent CLI -- a multi-provider coding agent that supports Anthropic, OpenAI, Google, Groq, xAI, and more.
@@ -374,8 +332,8 @@ if __name__ == "__main__":
 
 These service scripts are part of yylo's extensibility model. In future versions, you'll be able to:
 
-- Use these scripts as alternative backends for yylo subagents
-- Create custom subagent implementations without MCP server dependency
+- Use these scripts as backends for yylo subagents
+- Create custom subagent wrappers for official provider CLIs
 - Share and install community-created service scripts
 - Integrate with other AI coding tools and CLIs
 
@@ -385,8 +343,8 @@ Service scripts require Python 3.6+ to be installed on your system. Individual s
 
 - **codex.py**: Requires OpenAI Codex CLI to be installed
 - **claude.py**: Requires Anthropic Claude CLI to be installed (see https://docs.anthropic.com/en/docs/agents-and-tools/claude-code)
-- **gemini.py**: Requires Gemini CLI to be installed (see https://geminicli.com/docs/cli/headless/)
 - **pi.py**: Requires Pi coding agent CLI to be installed (`npm install -g @mariozechner/pi-coding-agent`)
+- **antigravity.py**: Requires Antigravity CLI (`agy acp --login`) to be installed
 
 ## Troubleshooting
 

@@ -3,7 +3,7 @@
  */
 
 // Subagent types
-export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi' | 'antigravity';
+export type SubagentType = 'claude' | 'codex' | 'pi' | 'antigravity';
 
 // Backend types for execution
 export type BackendType = 'shell';
@@ -88,12 +88,6 @@ export interface JunoTaskConfig {
   /** Verbosity level: 0=quiet, 1=normal+helping texts (default), 2=debug+hooks */
   verbose: number;
   quiet: boolean;
-
-  // MCP settings
-  mcpTimeout: number;
-  mcpRetries: number;
-  mcpServerPath?: string;
-  mcpServerName?: string;
 
   // Hook settings
   hookCommandTimeout?: number;

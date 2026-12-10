@@ -817,9 +817,9 @@ describe('ExecutionEngine', () => {
   describe('utility methods', () => {
     it('should get correct tool name for subagent', () => {
       expect(engine['getToolNameForSubagent']('claude')).toBe('claude_subagent');
-      expect(engine['getToolNameForSubagent']('cursor')).toBe('cursor_subagent');
       expect(engine['getToolNameForSubagent']('codex')).toBe('codex_subagent');
-      expect(engine['getToolNameForSubagent']('gemini')).toBe('gemini_subagent');
+      expect(engine['getToolNameForSubagent']('pi')).toBe('pi_subagent');
+      expect(engine['getToolNameForSubagent']('antigravity')).toBe('antigravity_subagent');
     });
 
     it('should determine correct error status', () => {
@@ -1393,7 +1393,7 @@ describe('ExecutionEngine', () => {
     it('should handle tool call with all metadata correctly', async () => {
       const request = makeRequest({
         requestId: 'test-metadata',
-        subagent: 'cursor',
+        subagent: 'pi',
         workingDirectory: process.env.JUNO_TASK_ROOT || process.cwd(),
         maxIterations: 1,
         model: 'gpt-4',
@@ -1405,7 +1405,7 @@ describe('ExecutionEngine', () => {
 
       expect(mocks.execute).toHaveBeenCalledWith(
         expect.objectContaining({
-          toolName: 'cursor_subagent',
+          toolName: 'pi_subagent',
           arguments: expect.objectContaining({
             instruction: 'Test instruction',
             project_path: request.workingDirectory,

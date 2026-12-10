@@ -1967,7 +1967,7 @@ export async function mainCommandHandler(
     }
 
     // Validate subagent
-    const validSubagents: SubagentType[] = ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'];
+    const validSubagents: SubagentType[] = ['claude', 'codex', 'pi', 'antigravity'];
     if (!validSubagents.includes(options.subagent)) {
       throw new ValidationError(`Invalid subagent: ${options.subagent}`, [
         `Use one of: ${validSubagents.join(', ')}`,

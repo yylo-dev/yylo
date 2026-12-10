@@ -277,7 +277,6 @@ Environment Variables:
   YYLO_BACKEND            Backend type (default: shell)
   YYLO_MAX_ITERATIONS     Default maximum iterations
   YYLO_MODEL              Default model to use
-  YYLO_MCP_TIMEOUT        Operation timeout in milliseconds
 
 Notes:
   - Requires .juno_task/init.md file (created by 'yylo init')

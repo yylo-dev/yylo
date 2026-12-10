@@ -60,7 +60,7 @@ function observeCommanderRequest(program: Command) {
   const cwd = typeof options.cwd === 'string' && options.cwd.length > 0
     ? resolvePath(process.cwd(), options.cwd)
     : process.cwd();
-  const aliasService = command && ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(command.name())
+  const aliasService = command && ['claude', 'codex', 'pi', 'antigravity'].includes(command.name())
     ? command.name()
     : undefined;
   return {
@@ -314,7 +314,7 @@ function setupGlobalOptions(program: Command): void {
     .option('-l, --log-file <path>', 'Log file path (auto-generated if not specified)')
     .option('--no-color', 'Disable colored output')
     .option('--log-level <level>', 'Log level for output (error, warn, info, debug, trace)', 'info')
-    .option('-s, --subagent <name>', 'Subagent to use (claude, cursor, codex, gemini, pi, antigravity)')
+    .option('-s, --subagent <name>', 'Subagent to use (pi, antigravity, claude, codex)')
     .option('-b, --backend <type>', 'Backend type (default: shell)')
     .option('-m, --model <name>', 'Model to use (subagent-specific)')
     .option(
@@ -337,7 +337,6 @@ function setupGlobalOptions(program: Command): void {
       '--append-allowed-tools <tools...>',
       'Append tools to the default allowed-tools list (mutually exclusive with --allowed-tools).',
     )
-    .option('--mcp-timeout <number>', 'Operation timeout in milliseconds (default: 43200000)', parseInt)
     .option(
       '--enable-feedback',
       'Enable interactive feedback mode (F+Enter to enter, Q+Enter to submit)',
@@ -1803,69 +1802,6 @@ ${chalk.blue('Examples:')}
 `,
   },
 
-  gemini: {
-    description: 'Execute with Google Gemini subagent',
-    helpText: `
-${chalk.blue.bold('Gemini Backend')} — Google Gemini CLI wrapper
-
-${chalk.blue('Model Shorthands:')}
-  :pro                 gemini-2.5-pro       ${chalk.gray('(default)')}
-  :flash               gemini-2.5-flash
-  :pro-2.5             gemini-2.5-pro
-  :flash-2.5           gemini-2.5-flash
-  :pro-3               gemini-3.0-pro
-  :flash-3             gemini-3.0-flash
-
-${chalk.blue('Service-Specific Options:')}
-  These are forwarded to gemini.py and the Gemini CLI:
-  --output-format <fmt>         Output format: stream-json, json, text (default: stream-json)
-  --include-directories <dirs>  Comma-separated directories to include for context
-  --approval-mode <mode>        Approval mode (e.g., auto_edit). Defaults to --yolo
-  --yolo                        Auto-approve all actions (default in headless mode)
-  --debug                       Enable Gemini CLI debug output
-
-${chalk.blue('Environment Variables:')}
-  GEMINI_API_KEY                Required API key for authentication
-  GEMINI_MODEL                  Model override (default: gemini-2.5-pro)
-  GEMINI_PROJECT_PATH           Project directory
-  GEMINI_OUTPUT_FORMAT          Output format override
-
-${chalk.blue('Examples:')}
-  ${chalk.gray('# Basic execution')}
-  yylo gemini 'Analyze this codebase'
-
-  ${chalk.gray('# Choose a model')}
-  yylo gemini -m :flash 'Quick analysis'
-  yylo gemini -m :pro-3 'Complex task'
-
-  ${chalk.gray('# Include specific directories')}
-  yylo gemini --include-directories 'src,tests' 'Review code quality'
-
-  ${chalk.gray('# File-based prompt')}
-  yylo gemini -f prompt.md
-`,
-  },
-
-  cursor: {
-    description: 'Execute with Cursor AI subagent',
-    helpText: `
-${chalk.blue.bold('Cursor Backend')} — Cursor AI editor agent
-
-${chalk.blue('Note:')}
-  Cursor uses the Claude service backend (claude.py).
-  See ${chalk.cyan('yylo claude --help')} for model shorthands and service options.
-
-${chalk.blue('Examples:')}
-  ${chalk.gray('# Basic execution')}
-  yylo cursor 'Refactor this component'
-
-  ${chalk.gray('# With model selection')}
-  yylo cursor -m :sonnet 'Analyze code'
-
-  ${chalk.gray('# File-based prompt')}
-  yylo cursor -f prompt.md
-`,
-  },
 };
 
 /**
@@ -1873,7 +1809,7 @@ ${chalk.blue('Examples:')}
  * Each subagent command shows backend-specific options, model shorthands, and examples.
  */
 function setupAliases(program: Command): void {
-  const subagents = ['claude', 'cursor', 'codex', 'gemini', 'pi'];
+  const subagents = ['claude', 'codex', 'pi'];
 
   for (const subagent of subagents) {
     const help = SUBAGENT_HELP[subagent];
@@ -2052,7 +1988,6 @@ function configureEnvironment(): void {
     'YYLO_VERBOSE',
     'YYLO_QUIET',
     'YYLO_CONFIG',
-    'YYLO_MCP_TIMEOUT',
     'YYLO_NO_COLOR',
     'YYLO_ENABLE_FEEDBACK',
   ];
@@ -2574,7 +2509,7 @@ async function main(): Promise<void> {
 
     if (isForceUpdate) {
       console.log(
-        chalk.blue('🔄 Force updating service scripts (codex.py, claude.py, gemini.py)...'),
+        chalk.blue('🔄 Force updating service scripts (codex.py, claude.py, pi.py, antigravity.py)...'),
       );
     }
 
@@ -2681,9 +2616,8 @@ process.on('unhandledRejection', async (reason, promise) => {
   try {
     if (isConnectionLikeError(reason)) {
       // Log and continue (don’t exit) for transient pipe/socket issues
-      const { getMCPLogger } = await import('../utils/logger.js');
-      const logger = getMCPLogger();
-      await logger.error(`[Process][unhandledRejection][connection] ${String(reason)}`, false);
+      const { cliLogger } = await import('../cli/utils/advanced-logger.js');
+      cliLogger.error(`[Process][unhandledRejection][connection] ${String(reason)}`);
       const verbose = process.argv.includes('--verbose') || process.argv.includes('-v');
       if (verbose) {
         console.error(chalk.yellow('\n⚠️  Transient connection issue (continuing):'));
@@ -2705,9 +2639,8 @@ process.on('unhandledRejection', async (reason, promise) => {
 process.on('uncaughtException', async (error) => {
   try {
     if (isConnectionLikeError(error)) {
-      const { getMCPLogger } = await import('../utils/logger.js');
-      const logger = getMCPLogger();
-      await logger.error(`[Process][uncaughtException][connection] ${error.message}`, false);
+      const { cliLogger } = await import('../cli/utils/advanced-logger.js');
+      cliLogger.error(`[Process][uncaughtException][connection] ${error.message}`);
       const verbose = process.argv.includes('--verbose') || process.argv.includes('-v');
       if (verbose) {
         console.error(chalk.yellow('\n⚠️  Transient connection exception (continuing):'));

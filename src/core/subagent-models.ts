@@ -3,8 +3,6 @@ import type { JunoTaskConfig, SubagentType } from '../types/index.js';
 export const SUBAGENT_DEFAULT_MODELS: Readonly<Record<SubagentType, string>> = {
   claude: ':sonnet',
   codex: ':codex',
-  gemini: ':pro',
-  cursor: 'auto',
   pi: ':gpt',
   antigravity: 'auto',
 };
@@ -47,10 +45,6 @@ export function isModelCompatibleWithSubagent(
       return isClaudeModel || (!isCodexModel && !isGeminiModel);
     case 'codex':
       return isCodexModel || (!isClaudeModel && !isGeminiModel);
-    case 'gemini':
-      return isGeminiModel || (!isClaudeModel && !isCodexModel);
-    case 'cursor':
-      return true;
     case 'pi':
       return true;
     default:

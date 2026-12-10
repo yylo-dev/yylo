@@ -364,7 +364,7 @@ describe('operation-specific first-use generation dispatch', () => {
       expect(generationCommandKind(args)).toBe('diagnostic');
     }
     expect(generationCommandKind(['task', 'start'])).toBe('execute');
-    for (const args of [[], ['pi'], ['claude'], ['cursor'], ['codex'], ['gemini'], ['cn']]) {
+    for (const args of [[], ['pi'], ['claude'], ['codex'], ['antigravity'], ['cn']]) {
       expect(generationCommandKind(args)).toBe('execute');
     }
     expect(generationCommandKind(['scripts', 'generation', 'rollback'])).toBe('maintenance');

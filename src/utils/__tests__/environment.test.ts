@@ -573,23 +573,3 @@ describe('Process Information', () => {
     expect(typeof cpu.system).toBe('number');
   });
 });
-
-describe('MCP Server Environment', () => {
-  test('getMCPServerEnvironment should return environment configuration', () => {
-    const env = getMCPServerEnvironment({ DEBUG: 'true' });
-    expect(env.PATH).toBe(process.env.PATH || '');
-    expect(env.NODE_ENV).toBe(getNodeEnvironment());
-    expect(env.HOME).toBe(getHomeDirectory());
-    expect(env.TMPDIR).toBe(getTempDirectory());
-    expect(env.DEBUG).toBe('true');
-  });
-
-  test('getMCPServerEnvironment should handle additional environment variables', () => {
-    const env = getMCPServerEnvironment({
-      CUSTOM_VAR: 'custom_value',
-      ANOTHER_VAR: 'another_value',
-    });
-    expect(env.CUSTOM_VAR).toBe('custom_value');
-    expect(env.ANOTHER_VAR).toBe('another_value');
-  });
-});

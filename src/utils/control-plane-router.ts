@@ -17,7 +17,7 @@ const FLAG_GLOBAL_OPTIONS = new Set([
 ]);
 const VALUE_GLOBAL_OPTIONS = new Set([
   '-c', '--config', '-l', '--log-file', '--log-level', '-s', '--subagent', '-b', '--backend',
-  '-m', '--model', '--agents', '--mcp-timeout', '-r', '--resume', '--stale-threshold',
+  '-m', '--model', '--agents', '-r', '--resume', '--stale-threshold',
   '--on-hourly-limit', '--thinking',
 ]);
 const OPTIONAL_VERBOSE_VALUES = new Set(['0', '1', '2', 'true', 'false', 'yes', 'no']);

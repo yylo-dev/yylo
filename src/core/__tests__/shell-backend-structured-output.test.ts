@@ -298,23 +298,6 @@ print(json.dumps({"type":"result","result":json.dumps({"hint":os.environ.get("JU
     expect(metadata?.rawOutput).toContain('"result": "done"');
   });
 
-  it('uses the Claude service wrapper when Cursor has no dedicated service script', async () => {
-    const { servicesDir, workingDir } = await createStubClaudeService();
-    const backend = new ShellBackend();
-    backend.configure({ workingDirectory: workingDir, servicesPath: servicesDir });
-    await backend.initialize();
-
-    const result = await backend.execute({
-      toolName: 'cursor_subagent',
-      arguments: { instruction: 'Return stub data', project_path: workingDir },
-      timeout: 15000,
-      priority: 'normal',
-      metadata: { sessionId: 'cursor-test', iterationNumber: 1 },
-    });
-
-    expect(result.content).toContain('done');
-  });
-
   it('filters service continuity while preserving config/routing and typed resume dispatch', async () => {
     const { servicesDir, workingDir } = await createEnvironmentBoundaryService();
     const backend = new ShellBackend();
@@ -391,54 +374,6 @@ print(json.dumps({"type":"result","result":json.dumps({"hint":os.environ.get("JU
     expect(thinkingLines).toContain('  return nested;');
     expect(thinkingLines).toContain('\t\t');
     expect(thinkingLines).toContain('    ');
-  });
-
-  it('forces stream-json output format when invoking gemini service scripts', async () => {
-    const originalOutputFormat = process.env.GEMINI_OUTPUT_FORMAT;
-    delete process.env.GEMINI_OUTPUT_FORMAT;
-
-    try {
-      const { servicesDir, workingDir } = await createStubGeminiService();
-
-      const backend = new ShellBackend();
-      backend.configure({
-        workingDirectory: workingDir,
-        servicesPath: servicesDir,
-        enableJsonStreaming: true,
-      });
-      await backend.initialize();
-
-      const request: ToolCallRequest = {
-        toolName: 'gemini_subagent',
-        arguments: {
-          instruction: 'Show args',
-          model: 'gemini-2.5-pro',
-          project_path: workingDir,
-        },
-        timeout: 15000,
-        priority: 'normal',
-        metadata: {
-          sessionId: 'test-session',
-          iterationNumber: 1,
-        },
-      };
-
-      const result = await backend.execute(request);
-      const firstLine = result.content.trim().split('\n')[0];
-      const parsed = JSON.parse(firstLine);
-      const payload = JSON.parse(parsed.content);
-
-      expect(payload.argv).toContain('--output-format');
-      expect(payload.argv).toContain('stream-json');
-      expect(payload.output_format_env).toBe('stream-json');
-      expect(payload.python_unbuffered_env).toBe('1');
-    } finally {
-      if (originalOutputFormat !== undefined) {
-        process.env.GEMINI_OUTPUT_FORMAT = originalOutputFormat;
-      } else {
-        delete process.env.GEMINI_OUTPUT_FORMAT;
-      }
-    }
   });
 
   it('keeps small Python subagent prompts in argv and JUNO_INSTRUCTION', async () => {

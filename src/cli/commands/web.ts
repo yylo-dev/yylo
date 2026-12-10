@@ -19,7 +19,7 @@ const port = Number(process.env.YYLO_WEB_PORT || 4876),
   url = 'http://' + host + ':' + port;
 const key = () => randomBytes(32).toString('hex');
 const hash = (s: string) => createHash('sha256').update(s).digest();
-const agents = ['pi', 'claude', 'codex', 'gemini', 'cursor'];
+const agents = ['pi', 'claude', 'codex'];
 const tm = (...args: string[]) =>
   execFileSync('tmux', ['-L', 'yylo-web', ...args], {
     encoding: 'utf8',
@@ -188,7 +188,7 @@ function dispatch(b: Record<string, string>, signal: AbortSignal) {
       transport === 'acp'
         ? ['pi', 'antigravity']
         : transport === 'legacy'
-          ? ['pi', 'claude', 'codex', 'gemini', 'cursor', 'shell']
+          ? ['pi', 'claude', 'codex', 'shell']
           : [];
     if (
       !folder ||

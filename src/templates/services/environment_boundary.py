@@ -29,7 +29,7 @@ _LEGACY_CONTINUITY_KEYS = frozenset(
 _MODEL_SHORTCUTS_ENV = "JUNO_MODEL_SHORTCUTS"
 _MODEL_SHORTCUT_ENV_KEYS = frozenset({_MODEL_SHORTCUTS_ENV, "JUNO_SELECTED_SUBAGENT"})
 _MODEL_SHORTCUT_KEY = re.compile(r"^:[A-Za-z0-9_-]+$")
-_MODEL_SHORTCUT_SUBAGENTS = frozenset({"claude", "cursor", "codex", "gemini", "pi"})
+_MODEL_SHORTCUT_SUBAGENTS = frozenset({"claude", "codex", "pi"})
 
 # An observation, not an authority assertion. Consume before any harness child
 # inherits it; independent public wrappers always establish their own origin.
