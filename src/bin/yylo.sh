@@ -117,10 +117,10 @@ classify_prebootstrap_command() {
         case "$1" in
             --) shift; PREBOOTSTRAP_COMMAND="${1:-}"; PREBOOTSTRAP_SUBCOMMAND="${2:-}"; break ;;
             -q|--quiet|--silent|--no-color|--enable-feedback|--no-hooks|--no-hook) shift ;;
-            -c|--config|-l|--log-file|--log-level|-s|--subagent|-b|--backend|-m|--model|--agents|--mcp-timeout|-r|--resume|--stale-threshold|--on-hourly-limit|--thinking)
+            -c|--config|-l|--log-file|--log-level|-s|--subagent|-b|--backend|-m|--model|--agents|-r|--resume|--stale-threshold|--on-hourly-limit|--thinking)
                 [ "$#" -ge 2 ] || return 1
                 shift 2 ;;
-            --config=*|--log-file=*|--log-level=*|--subagent=*|--backend=*|--model=*|--agents=*|--mcp-timeout=*|--resume=*|--stale-threshold=*|--on-hourly-limit=*|--thinking=*|-c=*|-l=*|-s=*|-b=*|-m=*|-r=*) shift ;;
+            --config=*|--log-file=*|--log-level=*|--subagent=*|--backend=*|--model=*|--agents=*|--resume=*|--stale-threshold=*|--on-hourly-limit=*|--thinking=*|-c=*|-l=*|-s=*|-b=*|-m=*|-r=*) shift ;;
             -v|--verbose)
                 shift
                 case "${1:-}" in 0|1|2|true|false|yes|no) shift ;; esac ;;

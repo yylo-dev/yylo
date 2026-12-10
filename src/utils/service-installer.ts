@@ -14,7 +14,6 @@ export class ServiceInstaller {
   private static readonly REQUIRED_SCRIPTS = [
     'codex.py',
     'claude.py',
-    'gemini.py',
     'pi.py',
     'antigravity.py',
     'antigravity-acp.mjs',
@@ -216,6 +215,16 @@ export class ServiceInstaller {
         overwrite: true,
         preserveTimestamps: true,
       });
+
+      // Keep bundled Pi extensions (e.g. antigravity.js) aligned alongside installed services
+      const packageExtensionsDir = path.resolve(packageServicesDir, '..', 'extensions');
+      if (await fs.pathExists(packageExtensionsDir)) {
+        const installedExtensionsDir = path.resolve(this.SERVICES_DIR, '..', 'extensions');
+        await fs.copy(packageExtensionsDir, installedExtensionsDir, {
+          overwrite: true,
+          preserveTimestamps: true,
+        });
+      }
 
       const missingAfterCopy = await this.missingScriptsAsync(this.SERVICES_DIR);
       if (missingAfterCopy.length > 0) {

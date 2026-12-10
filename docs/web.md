@@ -12,7 +12,9 @@ and substitute `./dist/bin/yylo.sh` for `yylo` (also available as `yy`).
 | `yylo web serve` | Run in the foreground |
 
 Open [YYLO Web](http://127.0.0.1:4876). Sign in with `PASSWORD` from
-`~/.yylo/web/.env`. Restart after changing it. Sign in again after a restart
+`~/.yylo/web/.env`. For a generated password, paste its value or the entire
+`PASSWORD=…` line into the empty field. For custom passwords, enter only the
+value. Use **Show** to check it privately. Restart after changing it. Sign in again after a restart
 or one day. Set `YYLO_WEB_PORT` consistently for another port. Only one
 server may own a data directory. For a separate instance, set both a different
 port and a private `YYLO_WEB_HOME` before running any of the commands.
@@ -74,6 +76,29 @@ client uses the official SDK. The browser follows ordered SQLite events via
 authenticated HTTP long polling. Closing a tab leaves the agent running.
 Reopen the chat to see saved output and outstanding decisions. Scrolling back
 can pause live display. Use the history controls to return to the latest page.
+
+## Voice messages in native Antigravity chats
+
+Select the microphone in the composer and grant microphone access when your
+browser asks. Stop recording to listen, add an optional text message, then
+choose **Send** or **Discard**. The browser stops at one minute or when you
+hide the tab. Stopping never sends. Switching chats or reloading discards an
+unsent recording.
+
+Recording requires a secure browser context such as localhost and MediaRecorder
+with WebM/Opus or MP4 support. The server limits each clip to 2 MiB and checks
+its declared duration and container signature. It does not decode audio.
+Antigravity must advertise audio in ACP. The selected model must also accept
+audio. Pi and terminal chats do not offer recording.
+
+Sending gives the original audio to Antigravity over ACP. YYLO does not use a
+separate transcription service. Sent clips stay in the local web SQLite
+database alongside your history. Anyone signed in to that web server can play
+them. Closing an agent or letting it sleep does not erase recordings.
+
+After building, run `node scripts/test-web-voice.mjs` to exercise recording,
+playback and permissions with Chromium's synthetic microphone and a local ACP
+fixture. No physical microphone or provider account is required.
 
 ## Project shortcuts
 

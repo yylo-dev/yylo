@@ -38,7 +38,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       id,
       result: {
         protocolVersion: 1,
-        agentCapabilities: agy ? { sessionCapabilities: { resume: {} } } : { loadSession: true },
+        agentCapabilities: agy
+          ? {
+              promptCapabilities: { audio: !process.env.YY_TEST_NO_AUDIO },
+              sessionCapabilities: { resume: {} },
+            }
+          : { loadSession: true },
       },
     });
   else if (
@@ -56,6 +61,20 @@ for await (const line of createInterface({ input: process.stdin })) {
     done();
   } else if (method === 'session/prompt' && params.sessionId === sessionId) {
     promptId = id;
+    const audio = params.prompt.find((p) => p.type === 'audio');
+    if (audio) {
+      const caption = params.prompt.find((p) => p.type === 'text')?.text || 'voice only';
+      text(
+        'Received ' +
+          audio.mimeType +
+          ' ' +
+          Buffer.from(audio.data, 'base64').length +
+          ' bytes · ' +
+          caption,
+      );
+      done();
+      continue;
+    }
     const prompt = params.prompt[0].text;
     if (prompt === 'child') {
       const child = spawn(

@@ -134,29 +134,26 @@ class SimpleInitTUI {
   }
 
   private async promptForEditor(): Promise<string> {
-    console.log(chalk.gray('   Select your preferred AI subagent (enter number):'));
-    console.log(chalk.gray('   1) Claude'));
-    console.log(chalk.gray('   2) Codex'));
-    console.log(chalk.gray('   3) Gemini'));
-    console.log(chalk.gray('   4) Cursor'));
-    console.log(chalk.gray('   5) Pi'));
+    console.log(chalk.gray('   Select your preferred AI backend (enter number):'));
+    console.log(chalk.gray('   1) Pi'));
+    console.log(chalk.gray('   2) Antigravity'));
+    console.log(chalk.gray('   3) Claude'));
+    console.log(chalk.gray('   4) Codex'));
 
     const answer = await promptInputOnce('Subagent choice', '1');
     const choice = parseInt(answer) || 1;
 
     switch (choice) {
       case 1:
-        return 'claude';
-      case 2:
-        return 'codex';
-      case 3:
-        return 'gemini';
-      case 4:
-        return 'cursor';
-      case 5:
         return 'pi';
-      default:
+      case 2:
+        return 'antigravity';
+      case 3:
         return 'claude';
+      case 4:
+        return 'codex';
+      default:
+        return 'pi';
     }
   }
 

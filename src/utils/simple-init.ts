@@ -52,7 +52,7 @@ function generatedFiles(settings?: SimpleInitSettings): Record<string, string> {
     if (Object.keys(settings).some((key) => !['task', 'subagent', 'skills'].includes(key)) ||
         (settings.skills !== undefined && typeof settings.skills !== 'boolean') ||
         (settings.task !== undefined && typeof settings.task !== 'string') ||
-        (settings.subagent !== undefined && !['claude', 'codex', 'gemini', 'cursor', 'pi', 'antigravity'].includes(settings.subagent))) {
+        (settings.subagent !== undefined && !['claude', 'codex', 'pi', 'antigravity'].includes(settings.subagent))) {
       throw new Error('Invalid Simple initialization settings.');
     }
     if (settings.subagent) {

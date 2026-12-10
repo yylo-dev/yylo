@@ -30,6 +30,22 @@ export default mergeConfig(baseConfig, defineConfig({
       'src/test-daemon/__tests__/daemon-real.integration.test.ts',
       'src/__tests__/integration/**',
       'src/__tests__/e2e/**',
+      // Heavy historical controller-generation and retired legacy migration suites.
+      // These test older controller generations / retired pre-2.0 cutovers or
+      // invoke `npm run build` mid-test; keep them in `npm run test:full` while
+      // release verification runs the packed-artifact `verify-controller-upgrade.mjs` gate.
+      'src/utils/__tests__/controller-generation-migration.test.ts',
+      'src/utils/__tests__/controller-generation-public.test.ts',
+      'src/utils/__tests__/merge-queue.test.ts',
+      'src/utils/__tests__/managed-controller-recovery.test.ts',
+      'src/utils/__tests__/migration-inventory.test.ts',
+      'src/utils/__tests__/native-git-merge-characterization.test.ts',
+      'src/utils/__tests__/juno-002-source-toolchain.test.ts',
+      'src/utils/__tests__/juno-002-controller-init.integration.test.ts',
+      'src/utils/__tests__/bolt-hard-cut-assets.test.ts',
+      'src/utils/__tests__/metadata-evacuation.test.ts',
+      'src/utils/__tests__/workspace-relocation.test.ts',
+      'src/utils/__tests__/lifecycle-simplification-baseline.test.ts',
     ],
     // No coverage in fast mode for speed
     coverage: {

@@ -188,6 +188,7 @@ export class Transcript {
     private root: HTMLElement,
     private agent: string,
     private load: Detail,
+    private chatId?: string,
   ) {}
   get first() {
     return this.rows[0]?.first ?? 0;
@@ -336,6 +337,17 @@ export class Transcript {
       };
       d.ontoggle = show;
       show();
+      return;
+    }
+    if (row.type === 'voice' && this.chatId) {
+      if (!n.hasChildNodes()) {
+        const player = el('audio');
+        player.controls = true;
+        player.preload = 'none';
+        player.setAttribute('aria-label', 'Your voice message');
+        player.src = '/voice?' + new URLSearchParams({ id: this.chatId, seq: String(row.first) });
+        n.append(el('small', 'You · ' + row.text), player);
+      }
       return;
     }
     if (row.type === 'assistant') {

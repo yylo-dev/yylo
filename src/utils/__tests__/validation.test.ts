@@ -30,17 +30,16 @@ describe('Zod Schemas', () => {
   describe('SubagentSchema', () => {
     it('should accept canonical subagent names', () => {
       expect(SubagentSchema.parse('claude')).toBe('claude');
-      expect(SubagentSchema.parse('cursor')).toBe('cursor');
       expect(SubagentSchema.parse('codex')).toBe('codex');
-      expect(SubagentSchema.parse('gemini')).toBe('gemini');
+      expect(SubagentSchema.parse('pi')).toBe('pi');
+      expect(SubagentSchema.parse('antigravity')).toBe('antigravity');
       expect(SubagentSchema.parse('pi')).toBe('pi');
     });
 
     it('should transform aliases to canonical names', () => {
       expect(SubagentSchema.parse('claude-code')).toBe('claude');
       expect(SubagentSchema.parse('claude_code')).toBe('claude');
-      expect(SubagentSchema.parse('gemini-cli')).toBe('gemini');
-      expect(SubagentSchema.parse('cursor-agent')).toBe('cursor');
+      expect(SubagentSchema.parse('pi-agent')).toBe('pi');
       expect(SubagentSchema.parse('pi-agent')).toBe('pi');
     });
 
@@ -132,17 +131,16 @@ describe('Core Validation Functions', () => {
   describe('validateSubagent', () => {
     it('should return canonical names for direct subagent names', () => {
       expect(validateSubagent('claude')).toBe('claude');
-      expect(validateSubagent('cursor')).toBe('cursor');
       expect(validateSubagent('codex')).toBe('codex');
-      expect(validateSubagent('gemini')).toBe('gemini');
+      expect(validateSubagent('pi')).toBe('pi');
+      expect(validateSubagent('antigravity')).toBe('antigravity');
       expect(validateSubagent('pi')).toBe('pi');
     });
 
     it('should resolve aliases to canonical names', () => {
       expect(validateSubagent('claude-code')).toBe('claude');
       expect(validateSubagent('claude_code')).toBe('claude');
-      expect(validateSubagent('gemini-cli')).toBe('gemini');
-      expect(validateSubagent('cursor-agent')).toBe('cursor');
+      expect(validateSubagent('pi-agent')).toBe('pi');
     });
 
     it('should throw ZodError for invalid subagent', () => {
@@ -230,8 +228,6 @@ describe('Configuration Validation', () => {
         logLevel: 'info',
         verbose: 0,
         quiet: false,
-        mcpTimeout: 30000,
-        mcpRetries: 3,
         interactive: true,
         headlessMode: false,
         workingDirectory: process.cwd(),
@@ -254,8 +250,6 @@ describe('Configuration Validation', () => {
         logLevel: 'info',
         verbose: 0,
         quiet: false,
-        mcpTimeout: 30000,
-        mcpRetries: 3,
         interactive: true,
         headlessMode: false,
         workingDirectory: process.cwd(),
@@ -274,8 +268,6 @@ describe('Configuration Validation', () => {
         logLevel: 'invalid',
         verbose: 0,
         quiet: false,
-        mcpTimeout: 30000,
-        mcpRetries: 3,
         interactive: true,
         headlessMode: false,
         workingDirectory: process.cwd(),

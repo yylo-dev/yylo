@@ -298,23 +298,6 @@ print(json.dumps({"type":"result","result":json.dumps({"hint":os.environ.get("JU
     expect(metadata?.rawOutput).toContain('"result": "done"');
   });
 
-  it('uses the Claude service wrapper when Cursor has no dedicated service script', async () => {
-    const { servicesDir, workingDir } = await createStubClaudeService();
-    const backend = new ShellBackend();
-    backend.configure({ workingDirectory: workingDir, servicesPath: servicesDir });
-    await backend.initialize();
-
-    const result = await backend.execute({
-      toolName: 'cursor_subagent',
-      arguments: { instruction: 'Return stub data', project_path: workingDir },
-      timeout: 15000,
-      priority: 'normal',
-      metadata: { sessionId: 'cursor-test', iterationNumber: 1 },
-    });
-
-    expect(result.content).toContain('done');
-  });
-
   it('filters service continuity while preserving config/routing and typed resume dispatch', async () => {
     const { servicesDir, workingDir } = await createEnvironmentBoundaryService();
     const backend = new ShellBackend();
@@ -391,54 +374,6 @@ print(json.dumps({"type":"result","result":json.dumps({"hint":os.environ.get("JU
     expect(thinkingLines).toContain('  return nested;');
     expect(thinkingLines).toContain('\t\t');
     expect(thinkingLines).toContain('    ');
-  });
-
-  it('forces stream-json output format when invoking gemini service scripts', async () => {
-    const originalOutputFormat = process.env.GEMINI_OUTPUT_FORMAT;
-    delete process.env.GEMINI_OUTPUT_FORMAT;
-
-    try {
-      const { servicesDir, workingDir } = await createStubGeminiService();
-
-      const backend = new ShellBackend();
-      backend.configure({
-        workingDirectory: workingDir,
-        servicesPath: servicesDir,
-        enableJsonStreaming: true,
-      });
-      await backend.initialize();
-
-      const request: ToolCallRequest = {
-        toolName: 'gemini_subagent',
-        arguments: {
-          instruction: 'Show args',
-          model: 'gemini-2.5-pro',
-          project_path: workingDir,
-        },
-        timeout: 15000,
-        priority: 'normal',
-        metadata: {
-          sessionId: 'test-session',
-          iterationNumber: 1,
-        },
-      };
-
-      const result = await backend.execute(request);
-      const firstLine = result.content.trim().split('\n')[0];
-      const parsed = JSON.parse(firstLine);
-      const payload = JSON.parse(parsed.content);
-
-      expect(payload.argv).toContain('--output-format');
-      expect(payload.argv).toContain('stream-json');
-      expect(payload.output_format_env).toBe('stream-json');
-      expect(payload.python_unbuffered_env).toBe('1');
-    } finally {
-      if (originalOutputFormat !== undefined) {
-        process.env.GEMINI_OUTPUT_FORMAT = originalOutputFormat;
-      } else {
-        delete process.env.GEMINI_OUTPUT_FORMAT;
-      }
-    }
   });
 
   it('keeps small Python subagent prompts in argv and JUNO_INSTRUCTION', async () => {
@@ -2250,4 +2185,86 @@ for line in sys.stdin:
   expect(JSON.parse(response.content)).toMatchObject({
     result: instruction, session_id: 'existing', is_error: false,
   });
+
+  // Compatibility: --thinking, --additional-args, and --tools must not break antigravity.py
+  const withExtraFlags = await backend.execute({
+    toolName: 'antigravity_subagent',
+    arguments: {
+      instruction: 'flag compatibility check',
+      project_path: root,
+      resume: 'existing',
+      model: 'auto',
+      thinking: 'high',
+      additionalArgs: '--no-prompt-templates',
+      tools: ['Read'],
+    },
+    timeout: 10000,
+    priority: 'normal',
+    metadata: { sessionId: 'test', iterationNumber: 2 },
+  });
+  expect(JSON.parse(withExtraFlags.content)).toMatchObject({
+    result: 'flag compatibility check',
+    session_id: 'existing',
+    is_error: false,
+  });
+
+  // Live mode: routes through antigravity.py --live -> pi with auto-exit and capture receipt
+  const fakePi = path.join(root, 'pi');
+  const liveArgsLog = path.join(root, 'live-pi-args.json');
+  await fs.writeFile(
+    fakePi,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(liveArgsLog)}, JSON.stringify({
+  args: process.argv.slice(2),
+  autoExit: process.env.YYLO_ANTIGRAVITY_AUTO_EXIT ?? null,
+  piExt: process.env.YYLO_ANTIGRAVITY_PI_EXTENSION ?? null,
+}));
+if (process.env.YYLO_ANTIGRAVITY_CAPTURE_FILE) {
+  fs.writeFileSync(process.env.YYLO_ANTIGRAVITY_CAPTURE_FILE, JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'LIVE_ANTIGRAVITY_OK',
+    session_id: 'acp-live-session',
+  }));
+}
+`,
+    { mode: 0o755 },
+  );
+  const liveBackend = new ShellBackend();
+  liveBackend.configure({
+    workingDirectory: root,
+    servicesPath: path.resolve('src/templates/services'),
+    environment: {
+      PATH: `${root}:${process.env.PATH || ''}`,
+      YYLO_ANTIGRAVITY_BIN: bin,
+    },
+  });
+  await liveBackend.initialize();
+  const liveResponse = await liveBackend.execute({
+    toolName: 'antigravity_subagent',
+    arguments: {
+      instruction: 'run live',
+      project_path: root,
+      model: 'gemini-4-neon-high',
+      live: true,
+      thinking: 'high',
+      additionalArgs: '--session-dir custom-pi-sessions',
+    },
+    timeout: 10000,
+    priority: 'normal',
+    metadata: { sessionId: 'test', iterationNumber: 1 },
+  });
+  expect(JSON.parse(liveResponse.content)).toMatchObject({
+    result: 'LIVE_ANTIGRAVITY_OK',
+    session_id: 'acp-live-session',
+    is_error: false,
+  });
+  const liveObserved = JSON.parse(await fs.readFile(liveArgsLog, 'utf8'));
+  expect(liveObserved.autoExit).toBe('1');
+  expect(liveObserved.piExt).toContain('extensions/pi/antigravity.js');
+  expect(liveObserved.args).toContain('--session-dir');
+  expect(liveObserved.args).toContain('custom-pi-sessions');
+  expect(liveObserved.args.slice(-2)).toEqual(['--', 'run live']);
 });

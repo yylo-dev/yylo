@@ -16,12 +16,12 @@
 /**
  * Supported subagent types for tool mapping
  */
-export type SubagentType = 'claude' | 'cursor' | 'codex' | 'gemini' | 'pi' | 'antigravity';
+export type SubagentType = 'claude' | 'codex' | 'pi' | 'antigravity';
 
 /**
  * Extended subagent aliases for flexible naming
  */
-export type SubagentAlias = 'claude-code' | 'claude_code' | 'gemini-cli' | 'cursor-agent';
+export type SubagentAlias = 'claude-code' | 'claude_code';
 
 /**
  * Connection state lifecycle
@@ -868,7 +868,7 @@ export { isExecutionError } from '../core/errors.js';
  * Type guard for subagent types
  */
 export function isSubagentType(value: string): value is SubagentType {
-  return ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(value);
+  return ['claude', 'codex', 'pi', 'antigravity'].includes(value);
 }
 
 /**
@@ -1001,9 +1001,7 @@ export const MCP_DEFAULTS = {
  */
 export const SUBAGENT_TOOL_MAPPING: Record<SubagentType, string> = {
   claude: 'claude_subagent',
-  cursor: 'cursor_subagent',
   codex: 'codex_subagent',
-  gemini: 'gemini_subagent',
   pi: 'pi_subagent',
   antigravity: 'antigravity_subagent',
 } as const;
@@ -1014,8 +1012,6 @@ export const SUBAGENT_TOOL_MAPPING: Record<SubagentType, string> = {
 export const SUBAGENT_ALIASES: Record<SubagentAlias, SubagentType> = {
   'claude-code': 'claude',
   claude_code: 'claude',
-  'gemini-cli': 'gemini',
-  'cursor-agent': 'cursor',
 } as const;
 
 /**

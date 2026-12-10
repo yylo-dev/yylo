@@ -40,12 +40,6 @@ export const ENV_VAR_MAPPING = {
   YYLO_VERBOSE: 'verbose',
   YYLO_QUIET: 'quiet',
 
-  // MCP settings
-  YYLO_MCP_TIMEOUT: 'mcpTimeout',
-  YYLO_MCP_RETRIES: 'mcpRetries',
-  YYLO_MCP_SERVER_PATH: 'mcpServerPath',
-  YYLO_MCP_SERVER_NAME: 'mcpServerName',
-
   // Hook settings
   YYLO_HOOK_COMMAND_TIMEOUT: 'hookCommandTimeout',
 
@@ -64,7 +58,7 @@ export const ENV_VAR_MAPPING = {
 /**
  * Zod schema for validating subagent types
  */
-const SubagentTypeSchema = z.enum(['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity']);
+const SubagentTypeSchema = z.enum(['claude', 'codex', 'pi', 'antigravity']);
 
 /**
  * Zod schema for validating model shortcuts.
@@ -82,9 +76,7 @@ const ModelShortcutMapSchema = z.record(
 const ModelShortcutsSchema = z
   .object({
     claude: ModelShortcutMapSchema.optional(),
-    cursor: ModelShortcutMapSchema.optional(),
     codex: ModelShortcutMapSchema.optional(),
-    gemini: ModelShortcutMapSchema.optional(),
     pi: ModelShortcutMapSchema.optional(),
     antigravity: ModelShortcutMapSchema.optional(),
   })
@@ -349,28 +341,6 @@ export const JunoTaskConfigSchema = z
 
     quiet: z.boolean().describe('Enable quiet mode (minimal output)'),
 
-    // MCP settings
-    mcpTimeout: z
-      .number()
-      .int()
-      .min(1000)
-      // Allow very large timeouts to satisfy real-world workflows and user tests
-      // User feedback requires accepting values like 6,000,000 ms (100 minutes)
-      .max(86400000) // up to 24 hours
-      .describe('MCP server timeout in milliseconds'),
-
-    mcpRetries: z.number().int().min(0).max(10).describe('Number of retries for MCP operations'),
-
-    mcpServerPath: z
-      .string()
-      .optional()
-      .describe('Path to MCP server executable (auto-discovered if not specified)'),
-
-    mcpServerName: z
-      .string()
-      .optional()
-      .describe('Named MCP server to connect to'),
-
     // Hook settings
     hookCommandTimeout: z
       .number()
@@ -483,8 +453,6 @@ export function createPersistedProjectConfigDefaults(baseDir: string): Record<st
     logLevel: 'info',
     verbose: 1,
     quiet: false,
-    mcpTimeout: 43200000,
-    mcpRetries: 3,
     onHourlyLimit: 'raise',
     interactive: true,
     headlessMode: false,
@@ -1068,10 +1036,6 @@ export class ConfigLoader {
 
     if (mergedConfig.logFile) {
       mergedConfig.logFile = resolvePath(mergedConfig.logFile, this.baseDir);
-    }
-
-    if (mergedConfig.mcpServerPath) {
-      mergedConfig.mcpServerPath = resolvePath(mergedConfig.mcpServerPath, this.baseDir);
     }
 
     return mergedConfig;

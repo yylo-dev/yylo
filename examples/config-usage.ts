@@ -29,7 +29,6 @@ async function basicConfigLoading() {
       defaultSubagent: config.defaultSubagent,
       logLevel: config.logLevel,
       workingDirectory: config.workingDirectory,
-      mcpTimeout: config.mcpTimeout
     });
   } catch (error) {
     console.error('Configuration loading failed:', error);
@@ -45,11 +44,10 @@ async function loadWithConfigFile() {
   try {
     // Create a sample config file (in real usage, this would exist)
     const sampleConfig: Partial<JunoTaskConfig> = {
-      defaultSubagent: 'cursor',
+      defaultSubagent: 'pi',
       defaultMaxIterations: 100,
       logLevel: 'debug',
-      verbose: true,
-      mcpTimeout: 450000
+      verbose: 1,
     };
 
     // In real usage, you would load from an actual file:
@@ -102,10 +100,9 @@ async function environmentVariableExample() {
   console.log('\n=== Environment Variable Usage ===');
 
   // Set some environment variables
-  process.env.JUNO_TASK_DEFAULT_SUBAGENT = 'cursor';
-  process.env.JUNO_TASK_VERBOSE = 'true';
-  process.env.JUNO_TASK_LOG_LEVEL = 'debug';
-  process.env.JUNO_TASK_MCP_TIMEOUT = '86400000';
+  process.env.YYLO_DEFAULT_SUBAGENT = 'pi';
+  process.env.YYLO_VERBOSE = 'true';
+  process.env.YYLO_LOG_LEVEL = 'debug';
 
   try {
     const config = await loadConfig();
@@ -114,7 +111,6 @@ async function environmentVariableExample() {
       defaultSubagent: config.defaultSubagent,
       verbose: config.verbose,
       logLevel: config.logLevel,
-      mcpTimeout: config.mcpTimeout
     });
 
     console.log('\nAvailable environment variables:');
@@ -125,10 +121,9 @@ async function environmentVariableExample() {
     console.error('Environment variable config failed:', error);
   } finally {
     // Clean up environment variables
-    delete process.env.JUNO_TASK_DEFAULT_SUBAGENT;
-    delete process.env.JUNO_TASK_VERBOSE;
-    delete process.env.JUNO_TASK_LOG_LEVEL;
-    delete process.env.JUNO_TASK_MCP_TIMEOUT;
+    delete process.env.YYLO_DEFAULT_SUBAGENT;
+    delete process.env.YYLO_VERBOSE;
+    delete process.env.YYLO_LOG_LEVEL;
   }
 }
 

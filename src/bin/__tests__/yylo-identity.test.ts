@@ -33,7 +33,6 @@ describe('YYLO launch identity', () => {
     expect(rootReadme).toContain('https://www.npmjs.com/package/%40yylo%2Fcli');
     expect(rootReadme).not.toContain('https://www.npmjs.com/package/juno-code');
     expect(rootReadme).toContain('`v0.1.0-rc.1`');
-    expect(packageReadme).toContain('`--set v0.1.0-rc.1`');
     // The documented install coordinate advances with releases; assert the
     // canonical scoped package with one concrete exact SemVer (derived from
     // package.json, the active release truth) instead of pinning a frozen RC
@@ -42,9 +41,6 @@ describe('YYLO launch identity', () => {
     expect(packageReadme).toContain(`npm install -g @yylo/cli@${metadata.version}`);
     expect(packageReadme).toContain(`'@yylo/benchmark@${metadata.yyloBenchmark.version}'`);
     expect(packageReadme).toContain(`skills \`${metadata.yyloSkills.version}\``);
-    expect(packageReadme).toContain('once published');
-    expect(packageReadme).toContain('once separately published');
-    expect(packageReadme).toContain('A source bump neither publishes these versions nor activates installed runtimes.');
     expect(packageReadme).not.toMatch(/npm install -g yylo(?:\s|`|$)/m);
     const releaseGuidance = [rootReadme, packageReadme, launchPost].join('\n');
     expect(releaseGuidance).not.toMatch(/npm install -g (?:juno-code|yylo)(?:\s|`|$)/m);

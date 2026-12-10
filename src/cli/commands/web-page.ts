@@ -316,6 +316,16 @@ export const page = String.raw`<!doctype html>
       #compose:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 4px 18px #0000000a; }
       #prompt { outline: none; padding: 5px 6px 11px; line-height: 1.5; }
       #compose footer { gap: 7px; }
+      #mic { flex:none; padding:7px; color:var(--accent); }
+      #mic svg { display:block; }
+      #mic .square, #mic.recording .microphone { display:none; }
+      #mic.recording .square { display:block; }
+      #mic.recording { color:#fff; background:#ae293c; }
+      #recording { padding:6px; }
+      #recordStatus { overflow-wrap:anywhere; }
+      #preview, .native.voice audio { display:block; width:100%; max-width:360px; height:40px; }
+      .native.voice { margin-left:auto; max-width:360px; }
+      #compose:has(#mic:not([hidden])) footer { flex-wrap:wrap; }
       #composerHint { display: flex; gap: 10px; justify-content: space-between; max-width: 760px; margin: 7px auto 0; }
       #composerHint small { font-size: 12px; }
       #shortcut { text-align: right; }
@@ -430,11 +440,13 @@ export const page = String.raw`<!doctype html>
     <form id="login">
       <span class="brand">YYLO</span>
       <h2>Local workspace</h2>
-      <label
-        >Password<input id="password" type="password" autocomplete="current-password" required
-      /></label>
+      <label for="password">Password</label>
+      <div class="row">
+        <input id="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required data-token-paste />
+        <button type="button" id="reveal" aria-controls="password" aria-label="Show password">Show</button>
+      </div>
       <p id="authError" role="alert"></p>
-      <button class="primary">Sign in</button>
+      <button id="signIn" class="primary">Sign in</button>
     </form>
     <div id="app" hidden>
       <div id="shade" hidden></div>
@@ -484,6 +496,11 @@ export const page = String.raw`<!doctype html>
 
           <div id="notice" role="status"></div>
           <form id="compose">
+            <div id="recording" hidden>
+              <div class="row"><small id="recordStatus" class="grow"></small>
+                <button type="button" id="discard" aria-label="Discard recording">Discard</button></div>
+              <audio id="preview" aria-label="Voice message preview" controls hidden></audio>
+            </div>
             <textarea
               rows="1"
               id="prompt"
@@ -502,6 +519,12 @@ export const page = String.raw`<!doctype html>
                 </svg>Models</button
               ><label id="modelLabel" hidden><select id="nativeModel" aria-label="Model for next message"></select></label
               ><span class="grow"></span
+              ><button type="button" id="mic" hidden aria-label="Record voice message">
+                <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                  <g class="microphone" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                    <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/>
+                  </g><rect class="square" x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
+                </svg></button
               ><button type="button" id="stop" hidden>Stop</button
               ><button id="send" class="primary" aria-label="Send" title="Send">
                 <svg
@@ -661,23 +684,42 @@ export const page = String.raw`<!doctype html>
       function error(e) {
         $($('app').hidden ? 'authError' : 'notice').textContent = e.message;
       }
-      async function api(op, data = {}, signal) {
-        const r = await fetch('/api', {
+      const voice=YYNative.recorder(labels,message=>{$('notice').textContent=message;});
+      async function api(op, data = {}, signal, clip) {
+        let body=JSON.stringify({op,...data});
+        if(clip){
+          const form=new FormData();
+          form.append('message',body);
+          form.append('seconds',String(clip.seconds));
+          form.append('audio',clip.blob,'voice');
+          body=form;
+        }
+        const r = await fetch(clip?'/voice':'/api', {
           signal,
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op, ...data }),
+          headers: clip?{}:{ 'Content-Type': 'application/json' },
+          body,
+        }).catch((e) => {
+          if (signal?.aborted) throw e;
+          throw Error('Cannot reach YYLO. Check yy web status and reopen the address it reports.');
         });
-        if (r.status === 403) {
+        const j = await r.json().catch(() => null);
+        if (op === 'login' && r.status === 401 && j?.error === 'invalid_password')
+          throw Error('Incorrect password. Check the password file for this server with yy web status.');
+        if (r.status === 403 && j?.error === 'sign_in_required') {
+          voice.clear();
           disconnect?.();
           disconnect = null;
           document.querySelectorAll('dialog[open]').forEach((d) => d.close());
           $('app').hidden = true;
           $('login').hidden = false;
-          throw Error(op === 'login' ? 'Incorrect password' : 'Sign in to continue');
+          throw Error('Sign in to continue');
         }
-        const j = await r.json();
-        if (!r.ok) throw Error(j.error);
+        if (r.status === 403 || r.status === 401)
+          throw Error('Access denied. Open the exact address shown by yy web status and try again.');
+        if (!j || typeof j !== 'object' || r.status >= 500)
+          throw Error('Unexpected server response. Check yy web status and reload this page.');
+        if (!r.ok) throw Error(j.error || 'Request failed. Reload and try again.');
         return j;
       }
       function node(tag, text, cls) {
@@ -772,12 +814,14 @@ export const page = String.raw`<!doctype html>
               ? 'Working…'
               : agent==='shell' ? 'Full shell access' : '';
         $('status').title = $('status').textContent;
-        $('prepare').hidden = !native || (!!current && (!offline || sleeping));
-        $('prepare').disabled = busy || sending || connecting;
+        $('prepare').hidden = voice.active || !native || (!!current && (!offline || sleeping));
+        voice.update(native && agent==='antigravity', sending || connecting || (busy && !voice.active));
+        input.required=!voice.clip;
+        $('prepare').disabled = busy || sending || connecting || voice.active;
         $('stop').textContent = preparing ? 'Cancel' : 'Stop';
         $('stop').hidden = !busy;
         $('disconnect').hidden = !native || !current || busy || offline || !nativeStatus;
-        $('send').disabled = connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
+        $('send').disabled = voice.capturing || connecting || sending || (native && !!current && !nativeStatus) || (!fork && busy && agent !== 'shell');
       }
       function defaults(f) {
         const p=projects.find(p=>p.folder===f);
@@ -902,6 +946,7 @@ export const page = String.raw`<!doctype html>
       input.oninput = resize;
       const draftKey=()=>current?.id||JSON.stringify([folder,agent,native]);
       function select(x,pref=x||defaults(folder),chosen=true) {
+        voice.clear();
         drafts.set(draftKey(),input.value);
         folder=pref.folder;
         agent=pref.agent;
@@ -1012,7 +1057,7 @@ export const page = String.raw`<!doctype html>
       };
       $('compose').onsubmit = async (e) => {
         e.preventDefault();
-        if (sending || $('send').disabled || !input.value.trim()) return;
+        if (sending || $('send').disabled || (!input.value.trim() && !voice.clip)) return;
         const v = revision,
           prompt = input.value;
         sending = true;
@@ -1029,7 +1074,8 @@ export const page = String.raw`<!doctype html>
             mode: agent === 'shell' ? 'advanced' : 'simple',
             prompt,
             fork: fork ? 'yes' : 'no',
-          });
+          },undefined,voice.clip);
+          if(v===revision)voice.clear();
           if (native && current?.id === j.id && v === revision) {
             sessionStorage.removeItem('yy.model.' + j.id);
             list().catch(error);
@@ -1060,24 +1106,53 @@ export const page = String.raw`<!doctype html>
         timer = setTimeout(() => list().catch(error), 180);
       };
       $('sync').onclick = () => list(true).catch(error);
-      $('logout').onclick = () =>
+      $('logout').onclick = () => {
+        voice.clear();labels();
         api('logout')
           .then(() => location.reload())
           .catch(error);
+      };
       async function boot() {
         await list(true);
         $('login').hidden = true;
         $('app').hidden = false;
         select(items.find((x) => x.id === localStorage.last) || null,undefined,false);
       }
-      $('login').onsubmit = (e) => {
+      const password = $('password'), signIn = $('signIn'), reveal = $('reveal');
+      function showPassword(visible) {
+        password.type = visible ? 'text' : 'password';
+        reveal.textContent = visible ? 'Hide' : 'Show';
+        reveal.setAttribute('aria-label', reveal.textContent + ' password');
+      }
+      reveal.onclick = () => showPassword(password.type === 'password');
+      password.oninput = () => { $('authError').textContent = ''; };
+      password.onpaste = (e) => {
+        if (!password.hasAttribute('data-token-paste') || password.readOnly ||
+            password.selectionStart !== 0 || password.selectionEnd !== password.value.length) return;
+        const pasted = e.clipboardData?.getData('text/plain');
+        const token = pasted?.match(/^\s*(?:PASSWORD=)?([a-fA-F0-9]{64})\s*$/)?.[1];
+        if (!token || token === pasted) return;
         e.preventDefault();
-        api('login', { password: $('password').value })
-          .then(() => {
-            $('password').value = '';
-            return boot();
-          })
-          .catch(error);
+        password.setRangeText(token, 0, password.value.length, 'end');
+        password.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      $('login').onsubmit = async (e) => {
+        e.preventDefault();
+        if (signIn.disabled) return;
+        $('authError').textContent = '';
+        signIn.disabled = password.readOnly = true;
+        signIn.textContent = 'Signing in…';
+        try {
+          await api('login', { password: password.value });
+          password.value = '';
+          showPassword(false);
+          await boot();
+        } catch (e) {
+          error(e);
+        } finally {
+          signIn.disabled = password.readOnly = false;
+          signIn.textContent = 'Sign in';
+        }
       };
       boot().catch((e) => {
         if (e.message !== 'Sign in to continue') error(e);

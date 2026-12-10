@@ -48,92 +48,117 @@ interface QuickReference {
 
 const QUICK_REFERENCE: QuickReference[] = [
   {
-    category: 'Essential Commands',
+    category: 'Backends & Agent Sessions',
     commands: [
       {
-        name: 'init',
-        description: 'Initialize new project',
-        usage: 'yylo init [--interactive]',
-      },
-      {
-        name: 'start',
-        description: 'Execute task',
-        usage: 'yylo start [--max-iterations N]',
-      },
-      {
-        name: 'logs',
-        description: 'View application logs',
-        usage: 'yylo logs [--interactive]',
-      },
-      {
-        name: 'session',
-        description: 'Manage execution sessions',
-        usage: 'yylo session <list|info|remove>',
-      },
-      {
-        name: 'ledger',
-        description: 'Manage tasks with YYLO Ledger',
-        usage: 'yy ledger <list|create|get|update|mark>',
-      },
-    ],
-  },
-  {
-    category: 'Subagent Shortcuts',
-    commands: [
-      {
-        name: 'claude',
-        description: 'Execute with Claude subagent',
-        usage: 'yylo claude "task description"',
-      },
-      {
-        name: 'cursor',
-        description: 'Execute with Cursor subagent',
-        usage: 'yylo cursor "task description"',
-      },
-      {
-        name: 'codex',
-        description: 'Execute with Codex subagent',
-        usage: 'yylo codex "task description"',
+        name: 'pi',
+        description: 'Run Pi coding agent (shortcut: ypl for live TUI)',
+        usage: 'yy pi [--live] "task description"',
       },
       {
         name: 'antigravity',
         description: 'Stream Antigravity ACP answers (ygg) or use Pi as the UI (ygl)',
-        usage: 'yylo antigravity [--pi-ui] "task description"',
+        usage: 'yy antigravity [--pi-ui] "task description"',
       },
       {
-        name: 'gemini',
-        description: 'Execute with Gemini subagent',
-        usage: 'yylo gemini "task description"',
+        name: 'claude',
+        description: 'Run official Claude Code backend',
+        usage: 'yy claude "task description"',
+      },
+      {
+        name: 'codex',
+        description: 'Run official Codex backend',
+        usage: 'yy codex "task description"',
+      },
+      {
+        name: 'continue',
+        description: 'Continue the most recent agent session',
+        usage: 'yy continue "next step"',
+      },
+      {
+        name: 'clone',
+        description: 'Fork a Pi session into a named branch',
+        usage: 'yy clone --name exp-a "try approach A"',
       },
     ],
   },
   {
-    category: 'Utility Commands',
+    category: 'Web & Terminal',
     commands: [
       {
-        name: 'feedback',
-        description: 'Collect user feedback',
-        usage: 'yylo feedback [--interactive]',
+        name: 'web',
+        description: 'Local browser UI for Pi/Antigravity chats, projects, and tmux',
+        usage: 'yy web <enable|status|disable|serve>',
       },
       {
-        name: 'setup-git',
-        description: 'Initialize Git repository',
-        usage: 'yylo setup-git <repository-url>',
+        name: 'session',
+        description: 'Inspect or manage saved execution sessions',
+        usage: 'yy session <list|info|remove>',
+      },
+      {
+        name: 'logs',
+        description: 'View or filter CLI execution logs',
+        usage: 'yy logs [--interactive]',
+      },
+    ],
+  },
+  {
+    category: 'Workflows, Tasks & Source of Truth',
+    commands: [
+      {
+        name: 'ledger',
+        description: 'Manage Git-native tasks, wikis, workflows, and artifacts',
+        usage: 'yy ledger <list|create|get|update|mark>',
+      },
+      {
+        name: 'loop',
+        description: 'Run repeatable multi-step agent & shell workflows',
+        usage: 'yy loop -n 3 --step "yy pi ..." --step "npm test"',
+      },
+      {
+        name: 'task',
+        description: 'Start, inspect, and finish isolated task worktrees',
+        usage: 'yy task <start|status|finish> TASK_ID',
+      },
+      {
+        name: 'merge',
+        description: 'Land validated tasks onto the protected target branch',
+        usage: 'yy merge <status|land|cleanup> [TASK_ID]',
+      },
+      {
+        name: 'benchmark',
+        description: 'Compare models, harnesses, and workflows reproducibly',
+        usage: 'yy benchmark <case|run|evaluate|report>',
+      },
+    ],
+  },
+  {
+    category: 'Workspace & Setup',
+    commands: [
+      {
+        name: 'init',
+        description: 'Initialize a Simple or Advanced YYLO workspace',
+        usage: 'yy init [--mode simple|advanced]',
+      },
+      {
+        name: 'doctor',
+        description: 'Inspect workspace topology and configuration health',
+        usage: 'yy doctor workspace',
+      },
+      {
+        name: 'skills',
+        description: 'Install or update canonical YYLO agent skills',
+        usage: 'yy skills <install|update|status>',
       },
       {
         name: 'completion',
-        description: 'Shell completion setup',
-        usage: 'yylo completion <install|uninstall>',
-      },
-      {
-        name: 'services',
-        description: 'Manage service scripts (use --force to refresh codex.py/claude.py)',
-        usage: 'yylo services install --force',
+        description: 'Install Bash, Zsh, or Fish shell completion',
+        usage: 'yy completion <install|status>',
       },
       {
         name: 'help',
-        description: 'Show help information',
-        usage: 'yylo help [--interactive]',
+        description: 'Show quick reference or interactive troubleshooting guide',
+        usage: 'yy help [--interactive|--troubleshooting]',
       },
     ],
   },

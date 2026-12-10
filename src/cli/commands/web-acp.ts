@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { cursor, Journal } from './web-acp-journal.js';
+import type { Recording } from './web-voice.js';
 import { NativeSession } from './web-acp-session.js';
 import type { Chat, Store } from './web-store.js';
 
@@ -31,7 +32,12 @@ export class NativeChats {
   close() {
     for (const s of this.live.values()) s.close();
   }
-  async dispatch(b: Record<string, unknown>, record?: Chat, signal?: AbortSignal) {
+  async dispatch(
+    b: Record<string, unknown>,
+    record?: Chat,
+    signal?: AbortSignal,
+    voice?: Recording,
+  ) {
     if (record && record.transport !== 'acp') throw Error('Start a separate native chat');
     const id = record?.id ?? randomUUID();
     const session = this.live.get(id);
@@ -39,10 +45,15 @@ export class NativeChats {
       const prepare = b.op === 'prepare';
       const prompt = prepare ? '' : b.prompt;
       const model = b.model;
-      if (typeof prompt !== 'string' || (!prepare && (!prompt.trim() || prompt.length > 32000)))
+      if (
+        typeof prompt !== 'string' ||
+        (!prepare && ((!voice && !prompt.trim()) || prompt.length > 32000))
+      )
         throw Error('Enter up to 32000 characters');
       if (model !== undefined && typeof model !== 'string') throw Error('Invalid model');
       const agent = b.agent || record?.agent;
+      if (voice && (prepare || agent !== 'antigravity'))
+        throw Error('Voice requires native Antigravity');
       if (agent !== 'pi' && agent !== 'antigravity') throw Error('Choose Pi or Antigravity');
       const folder = realpathSync(String(b.folder || record?.folder || process.cwd()));
       if (
@@ -62,7 +73,9 @@ export class NativeChats {
             id,
             agent,
             folder,
-            title: prepare ? 'New ' + agent + ' conversation' : prompt.slice(0, 65),
+            title: prepare
+              ? 'New ' + agent + ' conversation'
+              : prompt.trim().slice(0, 65) || 'Voice message',
             ...(prepare ? { awaitingPrompt: true } : {}),
             transport: 'acp',
             pane: '',
@@ -75,6 +88,7 @@ export class NativeChats {
         );
       this.live.set(id, s);
       if (prepare) s.prepare();
+      else if (voice) await s.sendVoice(prompt, model, voice, signal);
       else s.send(prompt, model);
       return { id };
     }

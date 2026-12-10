@@ -84,7 +84,7 @@ class ClaudeService:
     def expand_model_shorthand(self, model: str) -> str:
         """Resolve shipped and project model shortcuts for Claude or Cursor."""
         subagent = os.environ.get("JUNO_SELECTED_SUBAGENT", "claude")
-        if subagent not in {"claude", "cursor"}:
+        if subagent != "claude":
             subagent = "claude"
         return resolve_model_shortcut(model, self.MODEL_SHORTHANDS, subagent)
 

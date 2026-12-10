@@ -92,7 +92,7 @@ export interface MainCommandOptions extends GlobalCLIOptions {
   backend?: 'shell';
   /** Interactive mode for typing prompts */
   interactive?: boolean;
-  /** Run Pi subagent in interactive live TUI mode (pi-only) */
+  /** Run in interactive live Pi TUI mode (pi and antigravity) */
   live?: boolean;
   /** Launch interactive prompt editor */
   interactivePrompt?: boolean;
@@ -415,11 +415,6 @@ export const ENVIRONMENT_MAPPINGS = {
   YYLO_INTERACTIVE: 'interactive',
   YYLO_CONFIG: 'config',
 
-  // MCP options
-  YYLO_MCP_SERVER_PATH: 'mcpServerPath',
-  YYLO_MCP_TIMEOUT: 'mcpTimeout',
-  YYLO_MCP_RETRIES: 'mcpRetries',
-
   // Session options
   YYLO_SESSION_DIR: 'sessionDir',
   YYLO_LOG_LEVEL: 'logLevel',
@@ -536,8 +531,6 @@ export function isRuntimeError(error: unknown): error is RuntimeError {
 export const SUBAGENT_ALIASES: Record<string, SubagentType> = {
   'claude-code': 'claude',
   claude_code: 'claude',
-  'gemini-cli': 'gemini',
-  'cursor-agent': 'cursor',
   'pi-agent': 'pi',
 };
 

@@ -21,7 +21,7 @@ import { SUBAGENT_ALIASES } from '../cli/types';
 export const SubagentSchema = z
   .string()
   .transform((value) => {
-    if (['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(value)) {
+    if (['claude', 'codex', 'pi', 'antigravity'].includes(value)) {
       return value as SubagentType;
     }
 
@@ -33,15 +33,15 @@ export const SubagentSchema = z
     throw new z.ZodError([
       {
         code: z.ZodIssueCode.invalid_enum_value,
-        options: ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'],
+        options: ['claude', 'codex', 'pi', 'antigravity'],
         received: value,
         path: [],
-        message: `Invalid subagent: ${value}. Valid options: claude, cursor, codex, gemini, pi, antigravity`,
+        message: `Invalid subagent: ${value}. Valid options: claude, codex, pi, antigravity`,
       },
     ]);
   })
   .refine(
-    (value): value is SubagentType => ['claude', 'cursor', 'codex', 'gemini', 'pi', 'antigravity'].includes(value),
+    (value): value is SubagentType => ['claude', 'codex', 'pi', 'antigravity'].includes(value),
     {
       message: 'Invalid subagent type',
     },

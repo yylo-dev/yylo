@@ -75,9 +75,6 @@ export interface ExecutionRequest {
   /** Request priority level */
   readonly priority?: 'low' | 'normal' | 'high';
 
-  /** MCP server name (for MCP backend) */
-  readonly mcpServerName?: string;
-
   /** Available tools from built-in set (only works with --print mode, forwarded to shell backend) */
   readonly tools?: string[];
 
@@ -741,7 +738,7 @@ export class ExecutionEngine extends EventEmitter {
       workingDirectory: request.workingDirectory,
       servicesPath: `${process.env.HOME || process.env.USERPROFILE}/.yylo/services`,
       debug: this.engineConfig.config.verbose >= 2,
-      timeout: request.timeoutMs || this.engineConfig.config.mcpTimeout || 43200000,
+      timeout: request.timeoutMs || 43200000,
       enableJsonStreaming: true,
       outputRawJson: this.engineConfig.config.verbose >= 1,
       environment: buildChildProcessEnvironment(process.env, {
@@ -799,7 +796,7 @@ export class ExecutionEngine extends EventEmitter {
     }
 
     const allowEmptyInstructionForPiLiveInteractiveSession =
-      request.subagent === 'pi' &&
+      (request.subagent === 'pi' || request.subagent === 'antigravity') &&
       request.live === true &&
       request.liveInteractiveSession === true &&
       typeof request.resume === 'string' &&
@@ -1216,7 +1213,7 @@ export class ExecutionEngine extends EventEmitter {
           }),
           iteration: iterationNumber,
         },
-        timeout: context.request.timeoutMs || this.engineConfig.config.mcpTimeout,
+        timeout: context.request.timeoutMs || 43200000,
         priority: context.request.priority || 'normal',
         metadata: {
           sessionId: context.sessionContext.sessionId,
@@ -1726,9 +1723,7 @@ export class ExecutionEngine extends EventEmitter {
   private getToolNameForSubagent(subagent: SubagentType): string {
     const mapping: Record<SubagentType, string> = {
       claude: 'claude_subagent',
-      cursor: 'cursor_subagent',
       codex: 'codex_subagent',
-      gemini: 'gemini_subagent',
       pi: 'pi_subagent',
       antigravity: 'antigravity_subagent',
     };
@@ -1761,7 +1756,7 @@ export class ExecutionEngine extends EventEmitter {
         type: 'connection',
         message: msg,
         timestamp: new Date(),
-        code: 'MCP_CONNECTION_LOST' as any,
+        code: 'CONNECTION_LOST' as any,
       } as any;
     }
 
@@ -1988,7 +1983,6 @@ export function createExecutionRequest(options: {
   appendAllowedTools?: string[];
   disallowedTools?: string[];
   requestId?: string;
-  mcpServerName?: string;
   resume?: string;
   cloneSession?: boolean;
   cloneFromSession?: string;
@@ -2034,10 +2028,6 @@ export function createExecutionRequest(options: {
 
   if (options.disallowedTools !== undefined) {
     (result as any).disallowedTools = options.disallowedTools;
-  }
-
-  if (options.mcpServerName !== undefined) {
-    (result as any).mcpServerName = options.mcpServerName;
   }
 
   if (options.resume !== undefined) {

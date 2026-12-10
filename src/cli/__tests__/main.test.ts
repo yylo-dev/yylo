@@ -411,7 +411,7 @@ describe('Main Command', () => {
         expect(processExitSpy).toHaveBeenCalledWith(1);
       });
 
-      it('should reject --live for non-pi subagents with actionable validation guidance', async () => {
+      it('should reject --live for unsupported subagents with actionable validation guidance', async () => {
         const options = {
           subagent: 'claude',
           prompt: 'test prompt',
@@ -432,8 +432,9 @@ describe('Main Command', () => {
         const stderrOutput = (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls
           .flat()
           .join('\n');
-        expect(stderrOutput).toContain('--live is only supported with the pi subagent');
+        expect(stderrOutput).toContain('--live is only supported with the pi or antigravity subagents');
         expect(stderrOutput).toContain('Use: yylo pi --live');
+        expect(stderrOutput).toContain('yylo -s antigravity --live');
       });
 
       it('should accept --live for pi and forward live=true into execution request', async () => {
@@ -455,6 +456,31 @@ describe('Main Command', () => {
         expect(createExecutionRequest).toHaveBeenCalledWith(
           expect.objectContaining({
             subagent: 'pi',
+            live: true,
+          }),
+        );
+        expect(processExitSpy).toHaveBeenCalledWith(0);
+      });
+
+      it('should accept --live for antigravity and forward live=true into execution request', async () => {
+        const options = {
+          subagent: 'antigravity',
+          prompt: 'test prompt',
+          cwd: '/test',
+          maxIterations: 1,
+          interactive: false,
+          interactivePrompt: false,
+          live: true,
+          verbose: 0,
+          quiet: false,
+          logLevel: 'info',
+        } as MainCommandOptions & { live: boolean };
+
+        await mainCommandHandler([], options as MainCommandOptions, mockCommand);
+
+        expect(createExecutionRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            subagent: 'antigravity',
             live: true,
           }),
         );
@@ -3265,14 +3291,6 @@ describe('Model Compatibility', () => {
       expect(getDefaultModelForSubagent('codex')).toBe(':codex');
     });
 
-    it('should return :pro for gemini', () => {
-      expect(getDefaultModelForSubagent('gemini')).toBe(':pro');
-    });
-
-    it('should return auto for cursor', () => {
-      expect(getDefaultModelForSubagent('cursor')).toBe('auto');
-    });
-
     it('should return :gpt for pi', () => {
       expect(getDefaultModelForSubagent('pi')).toBe(':gpt');
     });
@@ -3334,35 +3352,6 @@ describe('Model Compatibility', () => {
       it('should accept full model names (non-shorthand)', () => {
         expect(isModelCompatibleWithSubagent('gpt-5.3-codex', 'codex')).toBe(true);
         expect(isModelCompatibleWithSubagent('claude-sonnet-4-5-20250929', 'codex')).toBe(true);
-      });
-    });
-
-    describe('Gemini subagent', () => {
-      it('should accept Gemini model shorthands', () => {
-        expect(isModelCompatibleWithSubagent(':pro', 'gemini')).toBe(true);
-        expect(isModelCompatibleWithSubagent(':flash', 'gemini')).toBe(true);
-        expect(isModelCompatibleWithSubagent(':gemini-pro', 'gemini')).toBe(true);
-      });
-
-      it('should reject Claude model shorthands', () => {
-        expect(isModelCompatibleWithSubagent(':sonnet', 'gemini')).toBe(false);
-        expect(isModelCompatibleWithSubagent(':haiku', 'gemini')).toBe(false);
-      });
-
-      it('should reject Codex model shorthands', () => {
-        expect(isModelCompatibleWithSubagent(':codex', 'gemini')).toBe(false);
-        expect(isModelCompatibleWithSubagent(':codex-mini', 'gemini')).toBe(false);
-        expect(isModelCompatibleWithSubagent(':gpt-5', 'gemini')).toBe(false);
-      });
-    });
-
-    describe('Cursor subagent', () => {
-      it('should accept any model (cursor is model-agnostic)', () => {
-        expect(isModelCompatibleWithSubagent(':sonnet', 'cursor')).toBe(true);
-        expect(isModelCompatibleWithSubagent(':codex', 'cursor')).toBe(true);
-        expect(isModelCompatibleWithSubagent(':pro', 'cursor')).toBe(true);
-        expect(isModelCompatibleWithSubagent('auto', 'cursor')).toBe(true);
-        expect(isModelCompatibleWithSubagent('custom-model', 'cursor')).toBe(true);
       });
     });
 

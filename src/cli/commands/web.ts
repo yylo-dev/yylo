@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
+import { readVoice, playVoice } from './web-voice-http.js';
 import { NativeChats } from './web-acp.js';
 import { page } from './web-page.js';
 
@@ -18,7 +19,7 @@ const port = Number(process.env.YYLO_WEB_PORT || 4876),
   url = 'http://' + host + ':' + port;
 const key = () => randomBytes(32).toString('hex');
 const hash = (s: string) => createHash('sha256').update(s).digest();
-const agents = ['pi', 'claude', 'codex', 'gemini', 'cursor'];
+const agents = ['pi', 'claude', 'codex'];
 const tm = (...args: string[]) =>
   execFileSync('tmux', ['-L', 'yylo-web', ...args], {
     encoding: 'utf8',
@@ -187,7 +188,7 @@ function dispatch(b: Record<string, string>, signal: AbortSignal) {
       transport === 'acp'
         ? ['pi', 'antigravity']
         : transport === 'legacy'
-          ? ['pi', 'claude', 'codex', 'gemini', 'cursor', 'shell']
+          ? ['pi', 'claude', 'codex', 'shell']
           : [];
     if (
       !folder ||
@@ -399,18 +400,22 @@ export async function web(action: string) {
   if (action !== 'serve') throw Error('Use enable, disable, status or serve');
   const browser = await browserAsset();
   // Only the shipped shell may run inline. Never grant executable markup to chat content.
+  // Only normalize clipboard input for generated-format credentials. A custom
+  // password can itself be a literal PASSWORD= line. Keep the script hash stable.
+  const loginPage = /^[a-f0-9]{64}$/i.test(password) ? page : page.replace('data-token-paste', '');
   const scriptHash = hash(page.split('<script>')[1]!.split('</script>')[0]!).toString('base64');
   const secret = key(),
     sessions = new Map<string, number>();
+  let uploads = 0;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      `default-src 'self'; media-src 'self' blob:; script-src 'self' 'sha256-${scriptHash}'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     );
-    const deny = () => {
-      res.writeHead(403);
-      res.end();
+    const deny = (error?: 'invalid_password' | 'sign_in_required') => {
+      res.writeHead(error === 'invalid_password' ? 401 : 403);
+      res.end(error ? JSON.stringify({ error }) : undefined);
     };
     const authority = req.headers.host;
     if (![host + ':' + port, 'localhost:' + port].includes(authority || '')) return deny();
@@ -427,7 +432,7 @@ export async function web(action: string) {
     }
     if (req.url === '/') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.end(page);
+      res.end(loginPage);
       return;
     }
     if (req.url === '/native.js') {
@@ -445,6 +450,65 @@ export async function web(action: string) {
           theme_color: '#17493c',
         }),
       );
+      return;
+    }
+    const token = req.headers.cookie?.match(/(?:^|; *)yyweb=([a-f0-9]+)/)?.[1] || '';
+    const signedIn = () => (sessions.get(token) || 0) >= Date.now();
+    if (req.url?.startsWith('/voice?') && req.method === 'GET') {
+      if (
+        !signedIn() ||
+        req.headers['sec-fetch-site'] !== 'same-origin' ||
+        (req.headers.origin && req.headers.origin !== 'http://' + authority)
+      )
+        return deny();
+      const q = new URL(req.url, 'http://' + authority).searchParams;
+      const clip = native.journal.voice(q.get('id') || '', Number(q.get('seq')));
+      if (!clip) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      return playVoice(res, clip, req.headers.range);
+    }
+    if (req.url === '/voice' && req.method === 'POST') {
+      res.setHeader('Content-Type', 'application/json');
+      if (
+        req.headers.origin !== 'http://' + authority ||
+        !req.headers['content-type']?.startsWith('multipart/form-data;')
+      )
+        return deny();
+      if (!signedIn()) return deny('sign_in_required');
+      if (uploads >= 8) {
+        res.writeHead(429);
+        res.end(JSON.stringify({ error: 'Too many voice uploads. Try again.' }));
+        return;
+      }
+      uploads++;
+      const abort = new AbortController();
+      res.once('close', () => abort.abort());
+      try {
+        const { message: b, voice } = await readVoice(req);
+        if (!signedIn()) return deny('sign_in_required');
+        if (
+          b?.op !== 'send' ||
+          b.transport !== 'acp' ||
+          b.agent !== 'antigravity' ||
+          typeof b.folder !== 'string' ||
+          (b.id && typeof b.id !== 'string')
+        )
+          throw Error('Voice requires native Antigravity');
+        const record = b.id ? store.get(b.id) : undefined;
+        if (b.id && !record) throw Error('Unknown session');
+        const result = await native.dispatch(b, record, abort.signal, voice);
+        if (!signedIn()) return deny('sign_in_required');
+        res.end(JSON.stringify(result));
+      } catch (e) {
+        req.resume();
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: String(e).slice(0, 400) }));
+      } finally {
+        uploads--;
+      }
       return;
     }
     if (
@@ -466,10 +530,10 @@ export async function web(action: string) {
         req.on('end', () => resolve(body));
         req.on('error', reject);
       });
-      const b = JSON.parse(raw),
-        token = req.headers.cookie?.match(/(?:^|; *)yyweb=([a-f0-9]+)/)?.[1] || '';
+      const b = JSON.parse(raw);
       if (b.op === 'login') {
-        if (!timingSafeEqual(hash(String(b.password)), hash(password))) return deny();
+        if (!timingSafeEqual(hash(String(b.password)), hash(password)))
+          return deny('invalid_password');
         const id = key();
         sessions.set(id, Date.now() + 86400000);
         res.setHeader(
@@ -479,7 +543,7 @@ export async function web(action: string) {
         res.end('{}');
         return;
       }
-      if ((sessions.get(token) || 0) < Date.now()) return deny();
+      if (!signedIn()) return deny('sign_in_required');
       if (b.op === 'logout') {
         sessions.delete(token);
         res.end('{}');
@@ -488,7 +552,7 @@ export async function web(action: string) {
       const abort = new AbortController();
       res.once('close', () => abort.abort());
       const result = await dispatch(b, abort.signal);
-      if ((sessions.get(token) || 0) < Date.now()) return deny();
+      if (!signedIn()) return deny('sign_in_required');
       res.end(JSON.stringify(result));
     } catch (e) {
       res.statusCode = 400;

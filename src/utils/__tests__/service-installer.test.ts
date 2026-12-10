@@ -29,7 +29,7 @@ describe('ServiceInstaller', () => {
     vi.resetModules();
   });
 
-  it('installs all services and flags missing gemini for update', async () => {
+  it('installs all required services and flags missing shared scripts for update', async () => {
     const ServiceInstaller = await loadInstallerWithTempHome(tempHome);
 
     // Use a copied package services directory that does not live under /src/ to avoid dev-only update behavior
@@ -44,16 +44,16 @@ describe('ServiceInstaller', () => {
     await ServiceInstaller.install(true);
 
     const servicesDir = ServiceInstaller.getServicesDir();
-    const geminiPath = path.join(servicesDir, 'gemini.py');
     const codexPath = path.join(servicesDir, 'codex.py');
     const claudePath = path.join(servicesDir, 'claude.py');
     const piPath = path.join(servicesDir, 'pi.py');
+    const antigravityPath = path.join(servicesDir, 'antigravity.py');
     const environmentBoundaryPath = path.join(servicesDir, 'environment_boundary.py');
 
-    expect(await fs.pathExists(geminiPath)).toBe(true);
     expect(await fs.pathExists(codexPath)).toBe(true);
     expect(await fs.pathExists(claudePath)).toBe(true);
     expect(await fs.pathExists(piPath)).toBe(true);
+    expect(await fs.pathExists(antigravityPath)).toBe(true);
     expect(await fs.pathExists(environmentBoundaryPath)).toBe(true);
 
     // With all scripts present and matching package contents, no update should be needed

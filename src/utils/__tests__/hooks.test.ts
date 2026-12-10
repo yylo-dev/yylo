@@ -1146,24 +1146,6 @@ describe('hooks', () => {
       const config = await fs.readJson(configPath);
       expect(config.defaultModel).toBe(':codex');
     });
-
-    it('should set gemini default to :pro shorthand when missing', async () => {
-      const { loadConfig } = await import('../../core/config.js');
-
-      const configDir = join(testDir, '.juno_task');
-      const configPath = join(configDir, 'config.json');
-
-      await fs.ensureDir(configDir);
-      await fs.writeJson(configPath, {
-        defaultSubagent: 'gemini',
-        hooks: { START_RUN: { commands: [] } },
-      });
-
-      await loadConfig({ baseDir: testDir });
-
-      const config = await fs.readJson(configPath);
-      expect(config.defaultModel).toBe(':pro');
-    });
   });
 
   describe('edge cases and boundary conditions', () => {
