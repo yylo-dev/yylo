@@ -13,7 +13,7 @@ YYLO lets you run coding agents from the terminal or browser using **Pi**, **Ant
 - **Choose your backend:** Switch freely between **Pi**, **Antigravity**, **Claude Code**, and **Codex** from one consistent CLI and Web interface.
 - **Bring your own subscription:** Authenticate directly with each provider's official CLI/agent runtime under your own account and their terms and conditions.
 - **Own your source of truth:** Keep tasks, wikis, decisions, and repeatable workflows in **YYLO Ledger** (`yy ledger`) and **Workflows** (`yy loop` / YAML workflows) instead of locking project context inside one vendor's tool.
-- **Terminal + Web:** Work interactively in the terminal (`ypl`, `ygl`, `yy claude`, `yy codex`) or manage projects and sessions in your browser with `yy web`.
+- **Terminal + Web:** Work interactively in the terminal (`ypl`, `ygl`, `yylo claude`, `yylo codex`) or manage projects and sessions in your browser with `yylo web`.
 
 ## Terminal preview
 
@@ -30,7 +30,7 @@ YYLO lets you run coding agents from the terminal or browser using **Pi**, **Ant
 **Prerequisites:** Node.js 20.10+, npm, and Git.
 
 ```bash
-npm install -g @yylo/cli@latest
+npm install --global '@yylo/cli@latest'
 yy --version
 ```
 
@@ -45,15 +45,15 @@ ygl 'Explain the test suite'
 ygg 'List the main modules'
 
 # Claude Code or Codex
-yy claude 'Review the recent git diff'
-yy codex 'Write unit tests for src/utils.ts'
+yylo claude 'Review the recent git diff'
+yylo codex 'Write unit tests for src/utils.ts'
 ```
 
 Launch the local Web UI for browser chat, named projects, and saved sessions:
 
 ```bash
-yy web enable
-yy web --help
+yylo web enable
+yylo web --help
 ```
 
 Initialize a project workspace (Simple mode keeps code and Ledger in one checkout):
@@ -72,20 +72,20 @@ YYLO delegates execution to each provider's official backend CLI/runtime. Instal
 | Backend | Command / Shortcut | Notes |
 | --- | --- | --- |
 | **Pi** | `yy pi`, `ypl` (`yy pi --live`) | Multi-provider coding agent (`@mariozechner/pi-coding-agent`); supports session branching (`yy clone`, `yy branches`, `yy switch`). |
-| **Antigravity** | `yy antigravity`, `ygl`, `ygg` | Runs over official Antigravity ACP (`agy acp --login`). Use `ygl` for interactive Pi UI or `ygg` for clean stdout piping. |
-| **Claude Code** | `yy claude` | Runs your installed official Claude Code CLI with your subscription/auth. |
-| **Codex** | `yy codex` | Runs your installed official Codex CLI with your subscription/auth. |
+| **Antigravity** | `yylo antigravity`, `ygl`, `ygg` | Runs over official Antigravity ACP (`agy acp --login`). Use `ygl` for interactive Pi UI or `ygg` for clean stdout piping. |
+| **Claude Code** | `yylo claude` | Runs your installed official Claude Code CLI with your subscription/auth. |
+| **Codex** | `yylo codex` | Runs your installed official Codex CLI with your subscription/auth. |
 
 For shell-safe prompts with backticks or `$()`, pass a file or stdin:
 
 ```bash
 yy pi --prompt-file prompt.md
-printf '%s\n' 'Explain the build' | yy antigravity
+printf '%s\n' 'Explain the build' | yylo antigravity
 ```
 
 ## Web UI
 
-`yy web` serves a local browser interface over your projects, native Pi and Antigravity ACP chats, voice input, and persistent tmux sessions. See [Web UI documentation](docs/web.md) for setup, authentication, and configuration.
+`yylo web` serves a local browser interface over your projects, native Pi and Antigravity ACP chats, voice input, and persistent tmux sessions. See [Web UI documentation](docs/web.md) for setup, authentication, and configuration.
 
 ## Workflows and loops
 
@@ -134,7 +134,7 @@ Reference any Ledger Record inside a prompt using `##ID`, `##slug`, or `##{slug}
 
 ## Models and shortcuts
 
-Run `yy pi --help` (or `yy <backend> --help`) to inspect built-in model shortcuts. Common Pi shortcuts include:
+Run `yy pi --help` (or `yylo <backend> --help`) to inspect built-in model shortcuts. Common Pi shortcuts include:
 
 | Shortcut | Resolved model |
 | --- | --- |
