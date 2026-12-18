@@ -197,7 +197,7 @@ npm install -g @mariozechner/pi-coding-agent
 #### Features
 
 - Multi-provider support (Anthropic, OpenAI, Google, Groq, xAI, etc.)
-- Model shorthand aliases (`:pi`, `:sonnet`, `:opus`, `:luna`, `:sol`, `:gpt`, `:gpt5.5`, `:mini`, `:gpt-5`, `:api-codex`, `:gemini-pro`, etc.)
+- Model shorthand aliases (`:pi`, `:sonnet`, `:opus`, `:luna`, `:sol`, `:gpt`, `:gpt5.5`, `:mini`, `:gpt-5`, `:api-codex`, `:gemini-pro`, `:neon`, `:carbon`, `:hydro`, etc.)
 - Support for inline prompts or prompt files
 - Non-live headless mode emits ordered `[THINKING]`, `[tool:{name}] ... [/{name}]`, `[INPUT]`, `[TOOL_RESPONSE]`, `[ANSWER]`, and notable `[STATUS]` blocks; ordinary lifecycle noise is hidden
 - Fast tools emit one complete block; tools still running after 500 ms emit an append-only running block followed by a correlated completion block without repeated input
@@ -242,7 +242,7 @@ npm install -g @mariozechner/pi-coding-agent
 - `-p, --prompt <text>`: Prompt text (required, mutually exclusive with --prompt-file)
 - `-pp, --prompt-file <path>`: Path to prompt file (required if no --prompt)
 - `--cd <path>`: Project path (default: current directory)
-- `-m, --model <name>`: Model name (supports shorthand aliases, including `:gpt` and `:astra` → `openai-codex/gpt-6.2-astra`, `:luna` → `openai-codex/gpt-6-luna`, `:sol` → `openai-codex/gpt-6.2-sol`, `:gpt5.5` → `openai-codex/gpt-5.5`, `:terra` and `:mini` → `openai-codex/gpt-6.1-terra`, `:codex` → `openai-codex/gpt-5.3-codex`, and `:api-codex` → `openai/gpt-5.3-codex`)
+- `-m, --model <name>`: Model name (supports shorthand aliases, including `:gpt` and `:astra` → `openai-codex/gpt-6.2-astra`, `:luna` → `openai-codex/gpt-6-luna`, `:sol` → `openai-codex/gpt-6.2-sol`, `:gpt5.5` → `openai-codex/gpt-5.5`, `:terra` and `:mini` → `openai-codex/gpt-6.1-terra`, `:codex` → `openai-codex/gpt-5.3-codex`, `:api-codex` → `openai/gpt-5.3-codex`, `:neon` → `google-ai-ultra/gemini-4-neon`, `:carbon` → `google-ai-ultra/gemini-4-carbon`, and `:hydro` → `google-ai-ultra/gemini-4-hydrogen`)
 - `--thinking <level>`: Thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`); GPT-5.6 models support `max`
 - `--live`: Run Pi in interactive mode (no `--mode json`, prompt passed positionally)
 - `--no-extensions`: Disable Pi extensions (incompatible with `--live`)

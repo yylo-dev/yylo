@@ -34,7 +34,7 @@ export function isModelCompatibleWithSubagent(
 
   const claudeShorthands = [':sonnet', ':haiku', ':opus'];
   const codexShorthands = [':codex', ':codex-mini', ':gpt-5', ':mini'];
-  const geminiShorthands = [':pro', ':flash'];
+  const geminiShorthands = [':pro', ':flash', ':neon', ':carbon', ':hydro'];
 
   const isClaudeModel = claudeShorthands.includes(model) || model.startsWith(':claude');
   const isCodexModel = codexShorthands.includes(model) || model.startsWith(':gpt');

@@ -952,6 +952,9 @@ exit 1
       expect(result.stdout).toContain(':mini');
       expect(result.stdout).toMatch(/:terra\s+openai-codex\/gpt-6\.1-terra/);
       expect(result.stdout).toMatch(/:mini\s+openai-codex\/gpt-6\.1-terra/);
+      expect(result.stdout).toMatch(/:neon\s+google-ai-ultra\/gemini-4-neon/);
+      expect(result.stdout).toMatch(/:carbon\s+google-ai-ultra\/gemini-4-carbon/);
+      expect(result.stdout).toMatch(/:hydro\s+google-ai-ultra\/gemini-4-hydrogen/);
       expect(result.stdout).not.toMatch(/:gpt\s+openai-codex\/gpt-5\.5/);
       expect(result.stdout).toContain('high, xhigh, max');
     });

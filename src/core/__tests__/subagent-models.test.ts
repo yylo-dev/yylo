@@ -12,8 +12,6 @@ describe('subagent-models', () => {
     expect(SUBAGENT_DEFAULT_MODELS).toEqual({
       claude: ':sonnet',
       codex: ':codex',
-      gemini: ':pro',
-      cursor: 'auto',
       pi: ':gpt',
       antigravity: 'auto',
     });
@@ -90,5 +88,13 @@ describe('subagent-models', () => {
 
     expect(resolved).toBeUndefined();
     expect(isModelCompatibleWithSubagent(':sonnet', 'codex')).toBe(false);
+  });
+
+  it('treats Google AI Ultra Pi shorthands as compatible with pi and incompatible with claude/codex', () => {
+    for (const shortcut of [':neon', ':carbon', ':hydro']) {
+      expect(isModelCompatibleWithSubagent(shortcut, 'pi')).toBe(true);
+      expect(isModelCompatibleWithSubagent(shortcut, 'claude')).toBe(false);
+      expect(isModelCompatibleWithSubagent(shortcut, 'codex')).toBe(false);
+    }
   });
 });

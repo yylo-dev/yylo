@@ -115,6 +115,10 @@ class PiService:
         # Google
         ":gemini-pro": "google/gemini-2.5-pro",
         ":gemini-flash": "google/gemini-2.5-flash",
+        # Google AI Ultra
+        ":neon": "google-ai-ultra/gemini-4-neon",
+        ":carbon": "google-ai-ultra/gemini-4-carbon",
+        ":hydro": "google-ai-ultra/gemini-4-hydrogen",
         # Groq
         ":groq": "groq/llama-4-scout-17b-16e-instruct",
         # xAI
@@ -868,6 +872,9 @@ Model shorthands:
   :api-codex-spark -> openai/gpt-5.3-codex-spark
   :gemini-pro      -> google/gemini-2.5-pro
   :gemini-flash    -> google/gemini-2.5-flash
+  :neon            -> google-ai-ultra/gemini-4-neon
+  :carbon          -> google-ai-ultra/gemini-4-carbon
+  :hydro           -> google-ai-ultra/gemini-4-hydrogen
   :groq            -> groq/llama-4-scout-17b-16e-instruct
   :grok            -> xai/grok-3
             """,
@@ -890,7 +897,7 @@ Model shorthands:
             type=str,
             default=os.environ.get("PI_MODEL", self.DEFAULT_MODEL),
             help=(
-                "Model name. Supports shorthands (:pi, :sonnet, :opus, :luna, :sol, :gpt, :astra, :terra, :gpt5.5, :mini, :gpt-5, :gemini-pro, etc.) "
+                "Model name. Supports shorthands (:pi, :sonnet, :opus, :luna, :sol, :gpt, :astra, :terra, :gpt5.5, :mini, :gpt-5, :gemini-pro, :neon, :carbon, :hydro, etc.) "
                 f"or provider/model format. Default: {self.DEFAULT_MODEL} (env: PI_MODEL)"
             ),
         )
@@ -899,7 +906,7 @@ Model shorthands:
             "--provider",
             type=str,
             default=os.environ.get("PI_PROVIDER", ""),
-            help="LLM provider (anthropic, openai, google, etc.). Overrides provider in model string. (env: PI_PROVIDER)",
+            help="LLM provider (anthropic, openai, google, google-ai-ultra, etc.). Overrides provider in model string. (env: PI_PROVIDER)",
         )
 
         parser.add_argument(
