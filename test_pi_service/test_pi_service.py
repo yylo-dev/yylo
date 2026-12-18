@@ -172,6 +172,15 @@ class TestModelShorthandExpansion:
     def test_shorthand_gemini_flash(self):
         assert self.svc.expand_model_shorthand(":gemini-flash") == "google/gemini-2.5-flash"
 
+    def test_shorthand_neon(self):
+        assert self.svc.expand_model_shorthand(":neon") == "google-ai-ultra/gemini-4-neon"
+
+    def test_shorthand_carbon(self):
+        assert self.svc.expand_model_shorthand(":carbon") == "google-ai-ultra/gemini-4-carbon"
+
+    def test_shorthand_hydro(self):
+        assert self.svc.expand_model_shorthand(":hydro") == "google-ai-ultra/gemini-4-hydrogen"
+
     def test_shorthand_groq(self):
         assert self.svc.expand_model_shorthand(":groq") == "groq/llama-4-scout-17b-16e-instruct"
 
@@ -239,6 +248,19 @@ class TestBuildPiCommand:
         cmd, _stdin = self.svc.build_pi_command(_make_args(model=shortcut))
 
         assert cmd[cmd.index("--provider") + 1] == "openai-codex"
+        assert cmd[cmd.index("--model") + 1] == model
+
+    @pytest.mark.parametrize("shortcut,model", [
+        (":neon", "gemini-4-neon"),
+        (":carbon", "gemini-4-carbon"),
+        (":hydro", "gemini-4-hydrogen"),
+    ])
+    def test_google_ai_ultra_shortcuts_dispatch_exact_models(self, shortcut, model):
+        self.svc.model_name = self.svc.expand_model_shorthand(shortcut)
+        self.svc.prompt = "test prompt"
+        cmd, _stdin = self.svc.build_pi_command(_make_args(model=shortcut))
+
+        assert cmd[cmd.index("--provider") + 1] == "google-ai-ultra"
         assert cmd[cmd.index("--model") + 1] == model
 
     def test_matching_explicit_provider_preserves_exact_identity(self):
@@ -1619,7 +1641,7 @@ class TestDefaultModelConstant:
 
     def test_shorthand_count(self):
         svc = _load_pi_service()
-        assert len(svc.MODEL_SHORTHANDS) == 23
+        assert len(svc.MODEL_SHORTHANDS) == 26
         assert set(svc.MODEL_SHORTHANDS) == {
             ":pi",
             ":default",
@@ -1642,6 +1664,9 @@ class TestDefaultModelConstant:
             ":api-codex-spark",
             ":gemini-pro",
             ":gemini-flash",
+            ":neon",
+            ":carbon",
+            ":hydro",
             ":groq",
             ":grok",
         }

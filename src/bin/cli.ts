@@ -1674,9 +1674,12 @@ ${chalk.blue('Model Shorthands:')}
   :api-codex           openai/gpt-5.3-codex
   :codex-spark         openai-codex/gpt-5.3-codex-spark
   :api-codex-spark     openai/gpt-5.3-codex-spark
-  ${chalk.gray('# Google')}
+  ${chalk.gray('# Google / Google AI Ultra')}
   :gemini-pro          google/gemini-2.5-pro
   :gemini-flash        google/gemini-2.5-flash
+  :neon                google-ai-ultra/gemini-4-neon
+  :carbon              google-ai-ultra/gemini-4-carbon
+  :hydro               google-ai-ultra/gemini-4-hydrogen
   ${chalk.gray('# Others')}
   :groq                groq/llama-4-scout-17b-16e-instruct
   :grok                xai/grok-3
@@ -1684,7 +1687,7 @@ ${chalk.blue('Model Shorthands:')}
 
 ${chalk.blue('Service-Specific Options:')}
   These are forwarded to pi.py and the Pi CLI:
-  --provider <name>         LLM provider override (anthropic, openai, google, groq, xai)
+  --provider <name>         LLM provider override (anthropic, openai, google, google-ai-ultra, groq, xai)
   --thinking <level>        Extended thinking: off, minimal, low, medium, high, xhigh, max
   --tools <list>            Pi tools (comma-separated): read, bash, edit, write, grep, find, ls
   --no-tools                Disable all built-in Pi tools

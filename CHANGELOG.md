@@ -1,18 +1,22 @@
 # YYLO release notes
 
+## 0.2.19
+
+- Add Google AI Ultra Pi model shortcuts `:neon` (`google-ai-ultra/gemini-4-neon`), `:carbon` (`google-ai-ultra/gemini-4-carbon`), and `:hydro` (`google-ai-ultra/gemini-4-hydrogen`) across `pi.py`, CLI help, subagent model compatibility checks, documentation, and tests.
+
 ## 0.2.18
 
-- Add live Pi UI auto-exit parity for `ygl` (`yy antigravity --pi-ui` / `--live`) with `-i`/`--max-iterations`, `--session-dir`, `--auto-exit`/`--no-auto-exit`, `/dev/tty` stdin fallback, and error exit propagation while keeping bare `ygl` interactive.
+- Add live Pi UI auto-exit parity for `ygl` (`yylo antigravity --pi-ui` / `--live`) with `-i`/`--max-iterations`, `--session-dir`, `--auto-exit`/`--no-auto-exit`, `/dev/tty` stdin fallback, and error exit propagation while keeping bare `ygl` interactive.
 - Enable `--live` for orchestrated `yy -s antigravity --live` across CLI validation, `ShellBackend`, `antigravity.py`, and `ServiceInstaller`, with structured capture receipts and compatibility for `--thinking` and `--additional-args`.
 - Sync bundled `yylo-skills` submodule reference to `v2.1.3`.
 - Retire slow legacy migration and older controller-generation suites from the fast/release Vitest configs (retaining them in `npm run test:full`) and verify managed assets explicitly during release preparation.
 
 ## 0.2.17
 
-- Add loopback `yylo web` (`yy web`) console with multi-folder tmux sessions, Pi history, SQLite-backed conversation and usage persistence grouped by named project, native Pi and Antigravity ACP streaming chats, project environment and controller credential resolution, model discovery, remembered project choices, and idle ACP agent sleeping.
+- Add loopback `yylo web` (`yylo web`) console with multi-folder tmux sessions, Pi history, SQLite-backed conversation and usage persistence grouped by named project, native Pi and Antigravity ACP streaming chats, project environment and controller credential resolution, model discovery, remembered project choices, and idle ACP agent sleeping.
 - Integrate Antigravity ACP with YYLO subagents, streamed output, and Pi UI.
 - Harden delivered worktree cleanup to preserve private submodules, reconcile delivered worktrees in bulk, and admit explicit hidden dependency cache roots.
-- Align documentation for the canonical `yylo` command (and `yy` alias), cleanup scopes, and `yy web`.
+- Align documentation for the canonical `yylo` command (and `yy` alias), cleanup scopes, and `yylo web`.
 
 ## 0.2.16
 
