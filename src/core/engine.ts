@@ -1075,8 +1075,10 @@ export class ExecutionEngine extends EventEmitter {
         iterationNumber++;
       }
 
-      // Brief delay between iterations
-      await this.sleep(2000);
+      // Brief delay between iterations (skip after the final iteration)
+      if (!this.shouldStopIterating(context, iterationNumber)) {
+        await this.sleep(2000);
+      }
     }
   }
 

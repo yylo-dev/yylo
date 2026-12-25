@@ -119,9 +119,26 @@ function resolveParentPid(pid: number): number | null {
   }
 }
 
+// Process-local only: never export a scope override to tools or nested shells.
+let retainedLauncherPid: number | undefined;
+let invocationLineage: { parent: number; value: string } | undefined;
+export function noteRetainedContinueLauncher(): void {
+  retainedLauncherPid = process.ppid;
+  invocationLineage = undefined;
+}
+
 function buildParentShellLineage(fallbackParentPid: number): string {
+  // Session lookup, liveness and persistence must all use the same ancestry,
+  // even when a grandparent exits during a long provider run. Never cache a
+  // script caller's arbitrary PID or the project/terminal part of the key.
+  if (fallbackParentPid === process.ppid && invocationLineage?.parent === fallbackParentPid) {
+    return invocationLineage.value;
+  }
   const lineage: number[] = [];
-  let currentPid = fallbackParentPid;
+  // The admitted child of a retained-runtime hop has a fresh launcher PID
+  // on every invocation. Start at the launcher's caller, just like direct yy.
+  let currentPid = fallbackParentPid === retainedLauncherPid
+    ? resolveParentPid(fallbackParentPid) ?? fallbackParentPid : fallbackParentPid;
 
   for (let depth = 0; depth < CONTINUE_SCOPE_PARENT_LINEAGE_DEPTH; depth += 1) {
     if (!Number.isInteger(currentPid) || currentPid <= 0 || lineage.includes(currentPid)) {
@@ -136,7 +153,9 @@ function buildParentShellLineage(fallbackParentPid: number): string {
     currentPid = parentPid;
   }
 
-  return lineage.length > 0 ? lineage.join('>') : String(fallbackParentPid);
+  const value = lineage.length > 0 ? lineage.join('>') : String(fallbackParentPid);
+  if (fallbackParentPid === process.ppid) invocationLineage = { parent: fallbackParentPid, value };
+  return value;
 }
 
 function selectStableTerminalScopeMarkers(env: NodeJS.ProcessEnv): string[] {

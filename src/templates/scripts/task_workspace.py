@@ -61,6 +61,8 @@ CONFIG_SCHEMA = "juno_task_workspace_config.v1"
 # or use a .venv* / .cache* prefix that could also match private user data.
 CLEANUP_HIDDEN_ROOTS = frozenset({
     ".venv", ".venv_backend", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    ".next", ".turbo", ".nuxt", ".svelte-kit", ".vite", ".parcel-cache",
+    ".eslintcache",
 })
 STATE_SCHEMA = "juno_task_workspace_state.v1"
 BOUNDED_STATE_SCHEMA = "juno_task_workspace_state.v2"
@@ -482,7 +484,11 @@ def load_config(controller: Path) -> dict[str, Any]:
         if not isinstance(item, str) or normalized_relative(item, "cleanup disposable path") != item:
             raise TaskWorkspaceError("cleanup disposable paths must be exact relative paths")
         parts = Path(item).parts
-        if (any(part.startswith(".") for part in parts[:-1])
+        hidden_parents = parts[:-1]
+        if hidden_parents and hidden_parents[0] == ".juno_task" and (
+                parts[-1] == "__pycache__" or parts[-1] in CLEANUP_HIDDEN_ROOTS):
+            hidden_parents = parts[1:-1]
+        if (any(part.startswith(".") for part in hidden_parents)
                 or (parts[-1].startswith(".") and parts[-1] not in CLEANUP_HIDDEN_ROOTS)):
             raise TaskWorkspaceError(
                 "cleanup disposable paths must not include hidden paths except exact "

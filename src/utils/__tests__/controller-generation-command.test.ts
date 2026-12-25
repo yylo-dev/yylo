@@ -4,8 +4,9 @@ import { prepareControllerCommand, releaseControllerCommand } from '../controlle
 
 const mocks = vi.hoisted(() => ({
   resolve: vi.fn(), metadata: vi.fn(), ensure: vi.fn(), assess: vi.fn(), admit: vi.fn(),
-  acquire: vi.fn(), release: vi.fn(), assertHeld: vi.fn(), spawn: vi.fn(), readiness: vi.fn(),
+  acquire: vi.fn(), release: vi.fn(), assertHeld: vi.fn(), spawn: vi.fn(), readiness: vi.fn(), retainedScope: vi.fn(),
 }));
+vi.mock('../../core/continue-scope.js', () => ({ noteRetainedContinueLauncher: mocks.retainedScope }));
 vi.mock('../controller-generation-readiness.js', () => ({ controllerGenerationReadiness: mocks.readiness }));
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
 vi.mock('fs-extra', () => ({ default: { pathExists: vi.fn(async () => true) } }));
@@ -132,6 +133,17 @@ describe('optional readiness dispatch', () => {
 });
 
 describe('retained dispatch marker lifetime', () => {
+  it('normalizes the session parent only for the admitted retained executable', async () => {
+    process.env.YYLO_GENERATION_REDISPATCH = process.argv[1];
+    expect(await invoke()).toBe(false);
+    expect(mocks.retainedScope).toHaveBeenCalledOnce();
+    expect(process.env.YYLO_GENERATION_REDISPATCH).toBeUndefined();
+    await releaseControllerCommand();
+    process.env.YYLO_GENERATION_REDISPATCH = '/unrelated/bin/cli.mjs';
+    expect(await invoke()).toBe(false);
+    expect(mocks.retainedScope).toHaveBeenCalledOnce();
+  });
+
   it('ends the hop only after one post-lock authenticated assessment', async () => {
     process.env.YYLO_GENERATION_REDISPATCH = retained.executable;
     mocks.ensure.mockImplementation(async () => {

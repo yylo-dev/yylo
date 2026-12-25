@@ -39,36 +39,31 @@ const executableLaunchSurface = (() => {
   return executable === 'yy' || executable === 'ypl' ? executable : 'yylo';
 })();
 
-function observeCommanderRequest(program: Command) {
+function observeCommanderRequest(program: Command, classification?: ReturnType<typeof classifyExplicitInvocation>) {
   const argv = process.argv.slice(2);
-  const classification = classifyExplicitInvocation(argv, program);
-  if (classification.kind === 'unknown-command' || classification.kind === 'unknown-option' ||
+  const resolvedClassification = classification ?? classifyExplicitInvocation(argv, program);
+  if (resolvedClassification.kind === 'unknown-command' || resolvedClassification.kind === 'unknown-option' ||
     argv.includes('--version') || argv.includes('-V') || argv.includes('--help') || argv.includes('-h')) return {};
   const leading = classifyLeadingCommand(argv);
   const command = leading.command
     ? program.commands.find((candidate) =>
       candidate.name() === leading.command || candidate.aliases().includes(leading.command!))
     : undefined;
-  try {
-    program.parseOptions(command ? argv.slice(0, leading.index) : argv);
-    if (command) command.parseOptions(argv.slice(leading.index + 1));
-  } catch {
-    // Commander owns the eventual diagnostic. A malformed request must not be
-    // guessed into telemetry while preserving its already-recorded attempt.
-  }
-  const options = { ...program.opts(), ...(command?.opts() ?? {}) } as Record<string, unknown>;
-  const cwd = typeof options.cwd === 'string' && options.cwd.length > 0
-    ? resolvePath(process.cwd(), options.cwd)
+  const cwdOpt = extractOptionValueFromArgv(argv, '--cwd', '-w');
+  const subagentOpt = extractOptionValueFromArgv(argv, '--subagent', '-s');
+  const modelOpt = extractOptionValueFromArgv(argv, '--model', '-m');
+  const cwd = typeof cwdOpt === 'string' && cwdOpt.length > 0
+    ? resolvePath(process.cwd(), cwdOpt)
     : process.cwd();
   const aliasService = command && ['claude', 'codex', 'pi', 'antigravity'].includes(command.name())
     ? command.name()
     : undefined;
   return {
     workingDirectory: cwd,
-    ...(typeof options.subagent === 'string'
-      ? { service: options.subagent }
+    ...(typeof subagentOpt === 'string'
+      ? { service: subagentOpt }
       : aliasService ? { service: aliasService } : {}),
-    ...(typeof options.model === 'string' ? { requestedModel: options.model } : {}),
+    ...(typeof modelOpt === 'string' ? { requestedModel: modelOpt } : {}),
   };
 }
 
@@ -94,7 +89,7 @@ import { configureIntegrationCommand } from '../cli/commands/integration.js';
 import { configureMergeCommand } from '../cli/commands/merge.js';
 import { configureWatchCommand } from '../cli/commands/watch.js';
 import { configureEvidenceCommand } from '../cli/commands/evidence.js';
-import { configureKanbanCommand } from '../cli/commands/kanban.js';
+import { configureKanbanCommand, invokeKanban } from '../cli/commands/kanban.js';
 import { configureMigrationCommand } from '../cli/commands/migrate.js';
 import { configureWorkspaceCommands } from '../cli/commands/workspace.js';
 import { configureWikiCommand } from '../cli/commands/wiki.js';
@@ -2388,17 +2383,27 @@ History and read state live in ~/.yylo/web/sessions.sqlite. See docs/web.md.
 /**
  * Main CLI function
  */
-async function main(): Promise<void> {
-  const program = new Command();
-  configureCommandSurface(program);
+async function main(
+  existingProgram?: Command,
+  existingClassification?: ReturnType<typeof classifyExplicitInvocation>,
+): Promise<void> {
+  const program = existingProgram ?? new Command();
+  if (!existingProgram) {
+    configureCommandSurface(program);
+  }
 
   // This check deliberately precedes environment/config/bootstrap installers.
   // The wrapper also invokes it in preflight-only mode before project bootstrap.
-  const explicitInvocation = classifyExplicitInvocation(process.argv.slice(2), program);
+  const explicitInvocation = existingClassification ?? classifyExplicitInvocation(process.argv.slice(2), program);
   if (process.env.YYLO_HELP_PREFLIGHT_ONLY === '1') {
     // Private wrapper protocol: 80 means a semantic help option (not an option
     // value or post-`--` payload); zero means normal execution should continue.
-    process.exitCode = explicitInvocation.kind === 'help' ? 80 : 0;
+    if (explicitInvocation.kind === 'help' && process.env.YYLO_RENDER_PREFLIGHT_HELP === '1') {
+      explicitInvocation.command.outputHelp();
+      process.exitCode = 81;
+    } else {
+      process.exitCode = explicitInvocation.kind === 'help' ? 80 : 0;
+    }
     return;
   }
   if (explicitInvocation.kind === 'unknown-command' || explicitInvocation.kind === 'unknown-option') {
@@ -2711,7 +2716,41 @@ const reportFatalError = (error: unknown) => {
 };
 
 const versionOnly = process.argv.length === 3 && ['--version', '-V'].includes(process.argv[2]!);
-if (versionOnly) {
+// YYLO_LEDGER_DIRECT_V1: only a bare, transparent delegate can skip both
+// Commander trees. Recheck the workspace in Node before any delegation.
+const YYLO_LEDGER_DIRECT_V1 = new Set(['ledger', 'wiki']);
+const YYLO_MANAGED_LEDGER_FAST_V1 = new Set(['ledger', 'wiki', 'kanban']);
+const bareDelegate = process.argv[2];
+if (bareDelegate && YYLO_LEDGER_DIRECT_V1.has(bareDelegate) &&
+    !process.env.YYLO_PREFLIGHT_ONLY && !process.env.YYLO_HELP_PREFLIGHT_ONLY &&
+    !process.env.YYLO_RUNTIME_PROBE && !hasManagedWorkspaceMarker(process.cwd())) {
+  const lifecycle = new InvocationLifecycle({
+    workingDirectory: process.cwd(),
+    junoCodeVersion: VERSION,
+    launchSurface: executableLaunchSurface,
+    ...(wrapperContinuation ? { continuation: wrapperContinuation } : {}),
+  });
+  const tail = process.argv.slice(3);
+  void runWithInvocationLifecycle(lifecycle,
+    () => runLedgerDelegate(bareDelegate === 'wiki' ? ['wiki', ...tail] : tail)).catch(reportFatalError);
+} else if (bareDelegate && YYLO_MANAGED_LEDGER_FAST_V1.has(bareDelegate) &&
+    !process.env.YYLO_PREFLIGHT_ONLY && !process.env.YYLO_HELP_PREFLIGHT_ONLY &&
+    !process.env.YYLO_RUNTIME_PROBE) {
+  // Fast path for bare ledger/wiki/kanban inside managed/simple workspaces:
+  // skip constructing the 35-command Commander tree and controller-generation
+  // dispatch (which always returns 'skip' for ledger/wiki/kanban).
+  const lifecycle = new InvocationLifecycle({
+    workingDirectory: process.cwd(),
+    junoCodeVersion: VERSION,
+    launchSurface: executableLaunchSurface,
+    ...(wrapperContinuation ? { continuation: wrapperContinuation } : {}),
+  });
+  const tail = process.argv.slice(3);
+  void runWithInvocationLifecycle(lifecycle, async () => {
+    configureEnvironment();
+    await invokeKanban(bareDelegate === 'wiki' ? ['wiki', ...tail] : tail);
+  }).catch(reportFatalError);
+} else if (versionOnly) {
   // Public execution adapters require a bounded, machine-parseable handshake.
   // Keep the exact version probe inside the normal durable invocation boundary,
   // but bypass Commander and all of its human-oriented output.
@@ -2737,18 +2776,24 @@ if (versionOnly) {
   const initLeading = classifyLeadingCommand(initArgs);
   const explicitInit = initArgs[initLeading.index] === 'init' && initArgs.slice(initLeading.index + 1)
     .some((arg) => /^--(?:mode|dry-run|from-advanced|plan-file|apply-plan)(?:=|$)/.test(arg));
-  if (initialInvocation.kind === 'help' || explicitInit) {
+  if (initialInvocation.kind === 'help') {
+    initialInvocation.command.outputHelp();
+  } else if (explicitInit) {
     // Explicit initialization owns its narrow writes, including zero-write previews
     // and refusals. Telemetry must not create Git-local state before validation.
-    void main().catch(reportFatalError);
+    void main(observationProgram, initialInvocation).catch(reportFatalError);
   } else {
-    const requestObservation = observeCommanderRequest(observationProgram);
+    const requestObservation = observeCommanderRequest(observationProgram, initialInvocation);
     const invocationLifecycle = new InvocationLifecycle({
       workingDirectory: process.cwd(),
       junoCodeVersion: VERSION,
       launchSurface: executableLaunchSurface ?? 'yylo',
       ...(wrapperContinuation ? { continuation: wrapperContinuation } : {}),
     });
-    void runWithInvocationLifecycle(invocationLifecycle, main, requestObservation).catch(reportFatalError);
+    void runWithInvocationLifecycle(
+      invocationLifecycle,
+      () => main(observationProgram, initialInvocation),
+      requestObservation,
+    ).catch(reportFatalError);
   }
 }

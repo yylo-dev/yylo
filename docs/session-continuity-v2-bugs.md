@@ -10,6 +10,12 @@ Bugs were recorded before their production fixes during `ly52u5` TDD:
 
 Regression coverage now exercises concurrent writers, malformed/version-invalid documents, stale lock recovery, bounded settings, custom metadata routing, shell/project isolation, branch switching/cloning, explicit resume, workflow handoff, and compiled `continue-scope`/`yy cc` behavior. The backing implementation matters because assertions alone cannot serialize read-modify-write operations; routing tests matter because an atomic file alone does not prove every caller uses it.
 
+## `yy cc` after a retained-runtime hop
+
+When no pane marker or explicit scope is available, YYLO keys continuity by the project and the calling shell's process lineage. A launcher that has to spawn the registered runtime instead of running the command itself adds a new PID on every invocation. Including that PID made a second command in the same shell look like a different shell. The retained runtime now skips the launcher when computing that fallback; direct launches and pane-based scopes keep their existing keys.
+
+This change must be present in the **executing** runtime. YYLO does not guess which previously orphaned scope to use. If the old session ID is known, run `yy --resume <id> 'next prompt'`. For future runs on an older runtime, set `YYLO_CONTINUE_SCOPE` to a distinct name for that project and shell **before both** the original invocation and `yy cc`.
+
 ## Continuity maintenance bugs recorded before the `68vo3l` fixes
 
 1. **No safe one-cut migration:** v2 stopped writing `.env.juno`, but had no reviewed inventory/apply path to import and remove legacy pairs. Manual deletion could lose the current pane or silently disagree with v2 metadata.

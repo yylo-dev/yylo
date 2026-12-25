@@ -190,10 +190,12 @@ class NativeDeliveryTests(unittest.TestCase):
         source = self.f.branch("TASK")
         commit(source, "tracked scripts", "scripts/README.md", "keep in Git\n")
         commit(source, "tracked backend", "backend/README.md", "keep in Git\n")
+        commit(source, "tracked frontend", "frontend/README.md", "keep in Git\n")
+        commit(source, "tracked juno scripts", ".juno_task/scripts/tests/README.md", "keep in Git\n")
         tip = commit(source, "ignored hydration outputs", ".gitignore",
-                     ".venv*\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.env*\n"
+                     ".venv*\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.next/\n.env*\n"
                      "scripts/.backend_env\nscripts/cookie_if.txt\nscripts/logs/\n"
-                     "scripts/__pycache__/\n")
+                     "__pycache__/\n")
         self.f.queue("TASK", tip)
         self.f.runtime.land(self.f.controller, "TASK")
         return source, tip
@@ -223,7 +225,8 @@ class NativeDeliveryTests(unittest.TestCase):
     def test_cleanup_exact_nested_hidden_caches_and_pycache(self):
         source, _ = self.hidden_cleanup_source()
         paths = ["backend/.venv", "backend/.pytest_cache", "backend/.mypy_cache",
-                 "backend/.ruff_cache", "scripts/__pycache__"]
+                 "backend/.ruff_cache", "frontend/.next", ".juno_task/scripts/__pycache__",
+                 ".juno_task/scripts/tests/__pycache__", "scripts/__pycache__"]
         for relative in paths:
             directory = source / relative
             directory.mkdir(parents=True)

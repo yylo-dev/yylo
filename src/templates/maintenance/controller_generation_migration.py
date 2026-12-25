@@ -33,11 +33,123 @@ from contextvars import ContextVar
 from typing import Any
 
 # Maintenance is package-owned, not a controller-local managed script.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import task_workspace as compatibility
-import metadata_controller as endpoints
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent.parent / "scripts")
+_MAINT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+if _MAINT_DIR not in sys.path:
+    sys.path.insert(0, _MAINT_DIR)
 import package_wiki_publication as package_wiki
+
+_COMPATIBILITY_MOD = None
+_ENDPOINTS_MOD = None
+
+_SEMVER_RE = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
+)
+_INSTRUCTION_IDENTITY_SCHEMA = "juno_instruction_bundle.v1"
+_INSTRUCTION_DECLARATION_SCHEMA = "juno_instruction_bundle_declaration.v1"
+_INSTRUCTION_MANIFEST_SCHEMAS = (1, 2)
+_INSTRUCTION_SUPPORTED_MAJOR = "1"
+_INSTRUCTION_STABLE_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+
+
+def _instruction_version_compatible(value: Any) -> bool:
+    return (isinstance(value, str)
+            and _INSTRUCTION_STABLE_VERSION_RE.fullmatch(value) is not None
+            and value.split(".")[0] == _INSTRUCTION_SUPPORTED_MAJOR)
+
+
+def _instruction_declaration_compatible(schema: Any, declaration: Any) -> bool:
+    if type(schema) is not int or schema not in _INSTRUCTION_MANIFEST_SCHEMAS:
+        return False
+    if schema == 1:
+        return declaration is None
+    return (isinstance(declaration, dict)
+            and set(declaration) == {"schemaVersion", "semanticVersion"}
+            and declaration.get("schemaVersion") == _INSTRUCTION_DECLARATION_SCHEMA
+            and _instruction_version_compatible(declaration.get("semanticVersion")))
+
+
+def _compatibility():
+    global _COMPATIBILITY_MOD
+    if _COMPATIBILITY_MOD is None:
+        import task_workspace as _tw
+        _COMPATIBILITY_MOD = _tw
+    return _COMPATIBILITY_MOD
+
+
+def _endpoints():
+    global _ENDPOINTS_MOD
+    if _ENDPOINTS_MOD is None:
+        import metadata_controller as _mc
+        _ENDPOINTS_MOD = _mc
+    return _ENDPOINTS_MOD
+
+
+def _is_boundary_error(exc: BaseException) -> bool:
+    return _ENDPOINTS_MOD is not None and isinstance(exc, _ENDPOINTS_MOD.BoundaryError)
+
+
+def _is_valid_semver(value: Any) -> bool:
+    return isinstance(value, str) and _SEMVER_RE.fullmatch(value) is not None
+
+
+def _managed_inventory_identity_valid(inventory: Any) -> bool:
+    if not isinstance(inventory, dict) or inventory.get("schemaVersion") not in {1, 2}:
+        return False
+    expected = {"schemaVersion", "packageName", "packageVersion", "assets"}
+    if inventory["schemaVersion"] == 2:
+        expected.add("instructionBundle")
+    assets_map = inventory.get("assets")
+    if (set(inventory) != expected or inventory.get("packageName") != "@yylo/cli"
+            or not _is_valid_semver(inventory.get("packageVersion"))
+            or not isinstance(assets_map, dict)):
+        return False
+    for dest, record in assets_map.items():
+        try:
+            if not isinstance(dest, str) or relative(dest) != dest:
+                return False
+        except Refusal:
+            return False
+        if (not isinstance(record, dict)
+                or set(record) != {"type", "templateVersion", "sourceSha256", "installedSha256"}
+                or not isinstance(record.get("type"), str) or not record["type"]
+                or not _is_valid_semver(record.get("templateVersion"))
+                or re.fullmatch(r"[0-9a-f]{64}", str(record.get("sourceSha256", ""))) is None
+                or re.fullmatch(r"[0-9a-f]{64}", str(record.get("installedSha256", ""))) is None):
+            return False
+    if inventory["schemaVersion"] == 1:
+        return True
+    identity = inventory.get("instructionBundle")
+    if not isinstance(identity, dict):
+        return False
+    projected = [{"destination": destination, "type": record.get("type"),
+                  "sourceSha256": record.get("sourceSha256"),
+                  "installedSha256": record.get("installedSha256")}
+                 for destination, record in sorted(
+                     assets_map.items(), key=lambda item: item[0].encode("utf-8"))]
+    assets_sha = hashlib.sha256(json.dumps(
+        projected, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    core = {"schemaVersion": identity.get("schemaVersion"),
+            "semanticVersion": identity.get("semanticVersion"),
+            "packageVersion": identity.get("packageVersion"),
+            "assetCount": identity.get("assetCount"),
+            "assetsSha256": identity.get("assetsSha256")}
+    bundle_sha = hashlib.sha256(json.dumps(core, separators=(",", ":")).encode()).hexdigest()
+    sem = identity.get("semanticVersion")
+    sem_ok = (isinstance(sem, str) and _INSTRUCTION_STABLE_VERSION_RE.fullmatch(sem) is not None
+              and sem.split(".")[0] == _INSTRUCTION_SUPPORTED_MAJOR)
+    return bool(set(identity) == set(core) | {"bundleSha256"}
+                and identity.get("schemaVersion") == _INSTRUCTION_IDENTITY_SCHEMA
+                and sem_ok
+                and identity.get("packageVersion") == inventory["packageVersion"]
+                and identity.get("assetCount") == len(assets_map)
+                and identity.get("assetsSha256") == assets_sha
+                and identity.get("bundleSha256") == bundle_sha)
 
 SCHEMA = "yylo_controller_generation_transaction.v1"
 ROOT = ".juno_task/runtime/generation-migration"
@@ -331,7 +443,7 @@ def authenticate(evidence: dict[str, str]) -> dict[str, Any]:
         if name not in files:
             raise Refusal("package_provenance_invalid", f"missing {name}")
     package = decode_json(files["package.json"])
-    if not compatibility.is_valid_semver(package.get("version")):
+    if not _is_valid_semver(package.get("version")):
         raise Refusal("package_provenance_invalid", "invalid package version")
     return {"evidence": evidence, "files": files, "package": package,
             "executable": str(root / "dist/bin/cli.mjs")}
@@ -494,7 +606,7 @@ def retain_installed(evidence: dict[str, str], cache: Path, state: Path) -> dict
 
 def assets(package: dict[str, Any]) -> dict[str, dict[str, Any]]:
     declaration = decode_json(package["files"]["dist/templates/managed-assets.json"])
-    if not compatibility.instruction_declaration_compatible(declaration.get("schemaVersion"),
+    if not _instruction_declaration_compatible(declaration.get("schemaVersion"),
                                                             declaration.get("instructionBundle")):
         raise Refusal("instruction_bundle_incompatible", "package declaration")
     result = {}
@@ -525,8 +637,30 @@ def assets(package: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
+_TOP_LEVEL_SCHEMA_RE = re.compile(rb"^(?:STATE_SCHEMA|BOUNDED_STATE_SCHEMA)\s*=\s*[^\n#]+", re.MULTILINE)
+
+
 def state_schemas(package: dict[str, Any]) -> set[str]:
     data = package["files"].get("dist/templates/scripts/task_workspace.py", b"")
+    # Fast path: extract top-level simple string assignments via targeted AST parse
+    # without parsing the full 8k-line module. Fall back to full ast.parse on any
+    # unexpected syntax or if fewer than two schemas are found.
+    matches = _TOP_LEVEL_SCHEMA_RE.findall(data)
+    if matches:
+        try:
+            snippet = b"\n".join(matches)
+            tree = ast.parse(snippet)
+            found = {node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                     and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+                     and any(isinstance(target, ast.Name) and target.id in {"STATE_SCHEMA", "BOUNDED_STATE_SCHEMA"}
+                             for target in node.targets)}
+            if len(found) == len(matches) and len(found) >= 1:
+                # Verify no other top-level assignment to those names exists.
+                all_hits = re.findall(rb"\b(?:STATE_SCHEMA|BOUNDED_STATE_SCHEMA)\s*=", data)
+                if len(all_hits) == len(matches):
+                    return found
+        except SyntaxError:
+            pass
     tree = ast.parse(data)
     return {node.value.value for node in tree.body if isinstance(node, ast.Assign)
             and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
@@ -564,21 +698,65 @@ class AssessmentFacts:
         return self.schemas[key]
 
 
-def registration(root: Path) -> dict[str, str]:
-    if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
+def _git_config_dict(root: Path, *extra_args: str) -> dict[str, list[str]]:
+    result = subprocess.run(
+        ["git", "-C", str(root), "config", *extra_args, "--null", "--get-regexp", r"^juno\.(controller|workspace)\."],
+        text=True, capture_output=True,
+    )
+    values: dict[str, list[str]] = {}
+    if result.returncode != 0 or not result.stdout:
+        return values
+    for entry in result.stdout.split("\0"):
+        if not entry:
+            continue
+        key, sep, val = entry.partition("\n")
+        if sep:
+            values.setdefault(key.lower(), []).append(val.strip())
+    return values
+
+
+def _registration_with_worktree_config(root: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+    rev = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
+         "--show-toplevel", "--git-path", "config.worktree", "--symbolic-full-name", "HEAD"],
+        text=True, capture_output=True,
+    )
+    if rev.returncode != 0:
+        raise Refusal("git_error", rev.stderr.strip() or "git rev-parse failed")
+    rev_lines = rev.stdout.splitlines()
+    if len(rev_lines) < 3:
+        raise Refusal("registration_invalid", "incomplete git repository identity")
+    toplevel, config_path, branch = rev_lines[0].strip(), rev_lines[1].strip(), rev_lines[2].strip()
+    if Path(toplevel).resolve() != root:
         raise Refusal("registration_invalid", "controller must be exact Git root")
-    if Path(git(root, "config", "--local", "--get", "juno.controller.path")).resolve() != root:
+    if branch == "HEAD" or not branch:
+        raise Refusal("registration_invalid", "controller HEAD must be a symbolic branch")
+    local_cfg = _git_config_dict(root, "--local")
+    wt_cfg = _git_config_dict(root, "--worktree")
+    ctrl_paths = local_cfg.get("juno.controller.path", [])
+    if not ctrl_paths or Path(ctrl_paths[-1]).resolve() != root:
         raise Refusal("registration_invalid", "not canonical controller")
-    if git(root, "config", "--worktree", "--get", "juno.workspace.role") != "controller":
+    roles = wt_cfg.get("juno.workspace.role", [])
+    if not roles or roles[-1] != "controller":
         raise Refusal("registration_invalid", "not controller role")
     task = decode_json(content(snapshot(safe(root, ".juno_task/config/task-workspace.json"))))
-    branch = git(root, "symbolic-ref", "-q", "HEAD")
-    expected = git(root, "config", "--local", "--get", "juno.controller.branch")
+    branches = local_cfg.get("juno.controller.branch", [])
+    if not branches:
+        raise Refusal("registration_invalid", "missing juno.controller.branch")
+    expected = branches[-1]
     if expected.removeprefix("refs/heads/") != branch.removeprefix("refs/heads/"):
         raise Refusal("registration_invalid", "controller branch mismatch")
-    return {"branch": branch, "target_ref": task["target_ref"],
-            "target_sha": git(root, "rev-parse", f"{task['target_ref']}^{{commit}}"),
-            "config_path": git(root, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")}
+    target_sha = git(root, "rev-parse", f"{task['target_ref']}^{{commit}}")
+    return (
+        {"branch": branch, "target_ref": task["target_ref"],
+         "target_sha": target_sha, "config_path": config_path},
+        wt_cfg,
+    )
+
+
+def registration(root: Path) -> dict[str, str]:
+    authority, _ = _registration_with_worktree_config(root)
+    return authority
 
 
 def path_for(root: Path, name: str, authority: dict[str, str]) -> Path:
@@ -700,7 +878,7 @@ def prepare(root: Path, candidate_evidence: dict[str, str], previous_evidence: d
     check = copy.deepcopy(inventory)
     if adapter == "juno-code-2.1.3-rc.0.32" and check.get("schemaVersion") == 1:
         check["packageName"] = "@yylo/cli"  # bounded adapter AFTER artifact and version verification
-    if not compatibility._managed_inventory_identity_valid(check):
+    if not _managed_inventory_identity_valid(check):
         raise Refusal("previous_inventory_unverified", "malformed or forged identity")
     before, after = {}, {}
     review_required = [INVENTORY] if repair and inventory.get('packageVersion') != old_version else []
@@ -751,7 +929,7 @@ def prepare(root: Path, candidate_evidence: dict[str, str], previous_evidence: d
     for name, row in new_assets.items():
         new_inventory["assets"][name] = {"type": row["type"], "templateVersion": new_inventory["packageVersion"],
                                           "sourceSha256": digest(row["data"]), "installedSha256": digest(row["data"])}
-    compatibility._bind_instruction_bundle_identity(new_inventory)
+    _compatibility()._bind_instruction_bundle_identity(new_inventory)
     before.update({POLICY: policy_before, INVENTORY: inventory_image, IDENTITY: observe(IDENTITY)})
     after.update({POLICY: image(encoded(policy)), INVENTORY: image(encoded(new_inventory)),
                   IDENTITY: image(encoded(runtime_identity(candidate)))})
@@ -902,28 +1080,29 @@ def publish_endpoint(root: Path, value: dict[str, Any], name: str,
     directory_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     temporary_name = f".{destination.name}.generation-{value['id'][:16]}-{'rollback' if rollback else 'apply'}"
+    ep = _endpoints()
     try:
-        expected = endpoints.endpoint_snapshot_at(directory_fd, destination.name)
+        expected = ep.endpoint_snapshot_at(directory_fd, destination.name)
         observed = None if expected is None else image(expected[0], stat.S_IMODE(expected[1][2]))
         if observed != old:
             raise Refusal("rollback_race" if rollback else "activation_race", name)
         if new is None:
             if expected is not None:
-                endpoints.exact_unlink_endpoint_at(directory_fd, destination.name, expected, quarantine_fd)
+                ep.exact_unlink_endpoint_at(directory_fd, destination.name, expected, quarantine_fd)
         else:
             temporary = destination.parent / temporary_name
-            prior_temporary = endpoints.endpoint_snapshot_at(directory_fd, temporary_name)
+            prior_temporary = ep.endpoint_snapshot_at(directory_fd, temporary_name)
             if prior_temporary is not None:
                 prior_image = image(prior_temporary[0], stat.S_IMODE(prior_temporary[1][2]))
                 if prior_image not in (old, new):
                     raise Refusal("activation_race", "unowned temporary endpoint")
-                endpoints.exact_unlink_endpoint_at(directory_fd, temporary_name, prior_temporary, quarantine_fd)
+                ep.exact_unlink_endpoint_at(directory_fd, temporary_name, prior_temporary, quarantine_fd)
             publish(temporary, content(new), new["mode"], immutable=True)
             if boundary:
                 boundary(f"staged:{index}")
-            endpoints.atomic_endpoint_publish(directory_fd, temporary_name, destination.name, expected, quarantine_fd)
+            ep.atomic_endpoint_publish(directory_fd, temporary_name, destination.name, expected, quarantine_fd)
         os.fsync(directory_fd)
-    except endpoints.BoundaryError as exc:
+    except ep.BoundaryError as exc:
         raise Refusal("rollback_race" if rollback else "activation_race", str(exc)) from exc
     finally:
         os.close(directory_fd)
@@ -943,12 +1122,13 @@ def retire_temporary(root: Path, value: dict[str, Any], name: str, rollback: boo
     durable_directory(quarantine)
     directory_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    ep = _endpoints()
     try:
-        expected = endpoints.endpoint_snapshot_at(directory_fd, temporary_name)
+        expected = ep.endpoint_snapshot_at(directory_fd, temporary_name)
         if expected is not None:
             if image(expected[0], stat.S_IMODE(expected[1][2])) != observed:
                 raise Refusal("activation_race", temporary_name)
-            endpoints.exact_unlink_endpoint_at(directory_fd, temporary_name, expected, quarantine_fd)
+            ep.exact_unlink_endpoint_at(directory_fd, temporary_name, expected, quarantine_fd)
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
@@ -1020,11 +1200,12 @@ def release_fence(root: Path, value: dict[str, Any]) -> None:
     durable_directory(quarantine)
     directory_fd = os.open(fence.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    ep = _endpoints()
     try:
-        observed = endpoints.endpoint_snapshot_at(directory_fd, fence.name)
+        observed = ep.endpoint_snapshot_at(directory_fd, fence.name)
         if observed is None or image(observed[0], stat.S_IMODE(observed[1][2])) != expected_fence:
             raise Refusal("fence_mismatch", "fence changed at release")
-        endpoints.exact_unlink_endpoint_at(directory_fd, fence.name, observed, quarantine_fd)
+        ep.exact_unlink_endpoint_at(directory_fd, fence.name, observed, quarantine_fd)
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
@@ -1124,13 +1305,14 @@ def authenticate_task_pin(task_id: str, pin: dict[str, Any], state: dict[str, An
 
 
 def runtime_ready(root: Path, repository: Path, running: Path,
-                  facts: AssessmentFacts | None = None) -> dict[str, Any]:
+                  facts: AssessmentFacts | None = None,
+                  authority: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read-only package-generation admission, independent of product script copies.
 
     A projected root is used only for preactivation; the real repository must
     still have exact controller registration. No write or gate-disable argument.
     """
-    authority = registration(repository)
+    authority = authority or registration(repository)
     marker = decode_json(content(snapshot(safe(root, CURRENT))))
     if marker.get("schema_version") != "yylo_controller_generation.v1":
         raise Refusal("current_generation_unverified", "unknown generation schema")
@@ -1146,7 +1328,7 @@ def runtime_ready(root: Path, repository: Path, running: Path,
             or policy.get("controller_branch") != authority["branch"]
             or policy.get("product_ref") != authority["target_ref"]):
         raise Refusal("current_generation_unverified", "identity, policy or inventory mismatch")
-    if not compatibility._managed_inventory_identity_valid(inventory):
+    if not _managed_inventory_identity_valid(inventory):
         raise Refusal("current_generation_unverified", "invalid inventory identity")
     declared = assets(package)
     wiki_manifest = package_wiki.manifest(package)
@@ -1217,15 +1399,15 @@ def active_runtime_ready(root: Path, facts: AssessmentFacts | None = None,
     """
     assert_ready(root)
     facts = facts or AssessmentFacts()
-    result = runtime_ready(root, root, safe(root, '.juno_task/scripts/task_workspace.py'), facts)
+    authority, wt_cfg = _registration_with_worktree_config(root)
+    result = runtime_ready(root, root, safe(root, '.juno_task/scripts/task_workspace.py'), facts, authority=authority)
     # runtime_ready authenticates the full active package, inventory and shared state.
     # Unlike projected preactivation readiness, live dispatch must also prove
     # the installed executable selector has not diverged from that identity.
-    config_path = git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'config.worktree')
-    selected = git(root, 'config', '--file', config_path, '--get',
-                   'juno.controller.runtimeExecutable')
-    version = git(root, 'config', '--file', config_path, '--get',
-                  'juno.controller.runtimeVersion')
+    selected_vals = wt_cfg.get('juno.controller.runtimeexecutable', [])
+    version_vals = wt_cfg.get('juno.controller.runtimeversion', [])
+    selected = selected_vals[-1] if selected_vals else None
+    version = version_vals[-1] if version_vals else None
     if selected != result['executable'] or version != result['package']['version']:
         raise Refusal('current_generation_unverified', 'registered selector differs from active package')
     if invocation_root is not None and str(invocation_root / 'dist/bin/cli.mjs') != result['executable']:
@@ -1266,10 +1448,11 @@ def pinned_task_runtime(root: Path, task_id: str) -> dict[str, Any]:
         return {"pinned": False}
     retained = authenticate_task_pin(task_id, pin, state, facts)
     target = authority["target_sha"]
-    source_repository = (compatibility.target_blob(root, target, "juno-code/package.json") is not None
-                         or compatibility.target_blob(root, target, "juno-code/src/templates/scripts/task_workspace.py") is not None)
+    compat = _compatibility()
+    source_repository = (compat.target_blob(root, target, "juno-code/package.json") is not None
+                         or compat.target_blob(root, target, "juno-code/src/templates/scripts/task_workspace.py") is not None)
     if source_repository:
-        target_runtime = compatibility.target_blob(root, target, ".juno_task/scripts/task_workspace.py")
+        target_runtime = compat.target_blob(root, target, ".juno_task/scripts/task_workspace.py")
         if target_runtime != retained["files"]["dist/templates/scripts/task_workspace.py"]:
             # Preserve the original attempt/pin. Historical readers may still
             # enforce source-copy equality, so route to the authenticated active
@@ -1291,8 +1474,13 @@ def diagnostic_context(root: Path, package_root: Path) -> dict[str, Any]:
         authority = registration(root)
         result["source"] = {"status": "pass", "sha": authority["target_sha"],
                             "remote_verified": False}
-    except (Refusal, endpoints.BoundaryError, OSError, ValueError) as exc:
+    except (Refusal, OSError, ValueError) as exc:
         result["source"]["reason"] = str(exc)
+    except Exception as exc:
+        if _is_boundary_error(exc):
+            result["source"]["reason"] = str(exc)
+        else:
+            raise
     try:
         links = integration_workspace.adoption_public_launcher_preflight(
             str(package_root / "dist/bin/cli.mjs"))
@@ -1347,10 +1535,16 @@ def main() -> int:
                                 print(json.dumps({'unchanged': unchanged}), flush=True)
                             else:
                                 raise Refusal('generation_reader_request_invalid', 'unknown reader request')
-                        except (Refusal, endpoints.BoundaryError, OSError, ValueError, KeyError, TypeError,
+                        except (Refusal, OSError, ValueError, KeyError, TypeError,
                                 SyntaxError, tarfile.TarError, subprocess.SubprocessError) as exc:
                             inputs = None
                             print(json.dumps({'error': str(exc)}), flush=True)
+                        except Exception as exc:
+                            if _is_boundary_error(exc):
+                                inputs = None
+                                print(json.dumps({'error': str(exc)}), flush=True)
+                            else:
+                                raise
                 else:
                     sys.stdin.readline()
             return 0
@@ -1375,11 +1569,17 @@ def main() -> int:
             answer = {"ready": True}
         print(json.dumps(answer, sort_keys=True))
         return 0
-    except (Refusal, endpoints.BoundaryError, OSError, ValueError, KeyError, TypeError, SyntaxError,
+    except (Refusal, OSError, ValueError, KeyError, TypeError, SyntaxError,
             tarfile.TarError, subprocess.SubprocessError) as exc:
         print(json.dumps({"outcome": "refused", "code": getattr(exc, "code", "invalid_generation"),
                           "detail": str(exc)}))
         return 2
+    except Exception as exc:
+        if _is_boundary_error(exc):
+            print(json.dumps({"outcome": "refused", "code": getattr(exc, "code", "invalid_generation"),
+                              "detail": str(exc)}))
+            return 2
+        raise
 
 
 if __name__ == "__main__":

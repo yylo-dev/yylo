@@ -851,7 +851,7 @@ while true; do sleep 0.05; done
       '--import', tsxLoader, cliSource, 'pi', '--config', fifo, '-p', 'test',
     ], {
       cwd: root,
-      env: { ...process.env, XDG_STATE_HOME: path.join(root, 'state') },
+      env: actualProjectEnvironment(root, root),
       stdio: 'ignore',
     });
     await waitForEvent(root);

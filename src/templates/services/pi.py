@@ -11,6 +11,7 @@ import os
 import queue
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -830,15 +831,39 @@ class PiService:
     def check_pi_installed(self) -> bool:
         """Check if pi CLI is installed and available."""
         try:
-            result = subprocess.run(
-                ["which", "pi"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            return result.returncode == 0
+            return shutil.which("pi") is not None
         except Exception:
             return False
+
+    def _resolve_local_pi_session_path(self, session_arg: str) -> str:
+        """Resolve an exact local Pi session ID to its .jsonl path in O(1) file opens.
+
+        Pi names local session files `<timestamp>_<sessionId>.jsonl` under
+        `<agentDir>/sessions/--<encoded-cwd>--/`. Passing the exact file path
+        when present avoids Pi scanning every session header in folders with
+        many sessions. Falls back to `session_arg` untouched if not found.
+        """
+        if not session_arg or "/" in session_arg or "\\" in session_arg or session_arg.endswith(".jsonl"):
+            return session_arg
+        cwd = getattr(self, "project_path", None) or os.getcwd()
+        agent_dir = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
+        base = Path(agent_dir).expanduser() if agent_dir else (Path.home() / ".pi" / "agent")
+        encoded = re.sub(r"[/\\:]", "-", cwd.lstrip("/\\"))
+        session_dir = base / "sessions" / f"--{encoded}--"
+        suffix = f"_{session_arg}.jsonl"
+        try:
+            with os.scandir(session_dir) as it:
+                for entry in it:
+                    if not entry.name.endswith(suffix) or not entry.is_file():
+                        continue
+                    with open(entry.path, "r", encoding="utf-8", errors="replace") as handle:
+                        first_line = handle.readline(4096)
+                    header = json.loads(first_line)
+                    if isinstance(header, dict) and header.get("id") == session_arg:
+                        return entry.path
+        except (OSError, ValueError):
+            pass
+        return session_arg
 
     def parse_arguments(self) -> argparse.Namespace:
         """Parse command line arguments for the Pi service."""
@@ -1104,7 +1129,8 @@ Model shorthands:
                 raise ValueError("Pi --fork clone mode is mutually exclusive with --resume")
             cmd.extend(["--fork", fork_source])
         elif getattr(args, "resume", None):
-            cmd.extend(["--session", args.resume])
+            resolved_session = self._resolve_local_pi_session_path(args.resume)
+            cmd.extend(["--session", resolved_session])
         elif args.no_session:
             cmd.append("--no-session")
 

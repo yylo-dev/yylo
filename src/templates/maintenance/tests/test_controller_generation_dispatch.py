@@ -153,6 +153,30 @@ class PublicGenerationDispatchTests(unittest.TestCase):
         self.assertIn('Using retained controller runtime:', ordinary.stderr)
         self.assertEqual((controller / migration.CURRENT).read_bytes(), marker_before)
         self.assertEqual((controller / migration.INVENTORY).read_bytes(), before)
+        # The helper runs directly, while cc crosses a retained-runtime hop.
+        # Both must see the same shell. Stop at argument validation before any
+        # provider can be called and keep all session state in this fixture.
+        metadata = root / 'test-cc'
+        shell_env = {
+            'PATH': env['PATH'], 'HOME': str(root), 'XDG_STATE_HOME': env['XDG_STATE_HOME'],
+            'YYLO_SESSION_METADATA_DIRECTORY': str(metadata), 'NO_COLOR': '1',
+        }
+        scope = json.loads(subprocess.check_output(
+            ['node', executable, 'continue-scope', '--json'], cwd=controller, env=shell_env, timeout=60))
+        self.assertEqual(scope['scopeSource'], 'project+shell_lineage')
+        now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
+        write(metadata / 'session_continuity.v2.json', {'version': 2, 'scopes': {scope['fullHash']: {
+            'source': scope['scopeSource'], 'createdAt': now, 'lastUsedAt': now, 'pinned': False,
+            'settings': {'version': 1, 'subagent': 'pi'}, 'active': 'main',
+            'branches': {'main': {'session_id': 'retained-test-session', 'parent': None, 'updated_at': now}},
+        }}})
+        cc = subprocess.run(['bash', str(Path(candidate['root']) / 'dist/bin/yylo.sh'),
+                             'cc', '-p', 'isolated test', '-i', 'invalid'],
+                            cwd=controller, env=shell_env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(cc.returncode, 0)
+        self.assertIn('Using retained controller runtime:', cc.stderr)
+        self.assertNotIn('No previous session found', cc.stdout + cc.stderr)
+        self.assertIn('Max iterations must be a valid number', cc.stdout + cc.stderr)
         # Missing historical packages must not block a new explicit upgrade
         # or an unrelated new task. The active package remains available.
         # Preserve and restore fixture bytes so subsequent continuation checks

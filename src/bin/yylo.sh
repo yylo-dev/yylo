@@ -41,7 +41,7 @@ done < <(env)
 # `yy` is generic, so refuse a mixed installation when its canonical peer is
 # present but resolves to another package. Missing `yylo` remains valid for
 # source-checkout and package-manager linking workflows.
-if [ "$(basename "$0")" = yy ]; then
+if [ "${0##*/}" = yy ]; then
     yylo_peer="$(command -v yylo 2>/dev/null || true)"
     if [ -n "$yylo_peer" ] && [ ! "$0" -ef "$yylo_peer" ]; then
             echo "yylo: executable collision: yy and yylo resolve to different installations." >&2
@@ -68,7 +68,7 @@ fi
 # preserving its own $0; yy is an npm symlink to this file. exec -a carries the
 # derived identity in kernel-owned argv[0] without adding a marker argument or
 # requiring independently pinned runtimes to understand a new option.
-case "$(basename "$0")" in
+case "${0##*/}" in
     yy) YYLO_LAUNCH_SURFACE_VALUE=yy ;;
     ypl|ypl.sh) YYLO_LAUNCH_SURFACE_VALUE=ypl ;;
     yylo|yylo.sh) YYLO_LAUNCH_SURFACE_VALUE=yylo ;;
@@ -158,8 +158,10 @@ classify_prebootstrap_command() {
 establish_node_contract() {
     local node_dir entry normalized=""
     local -a path_entries
-    node_dir="$(cd "$(dirname "$YYLO_NODE_EXECUTABLE")" && pwd -P)"
-    YYLO_NODE_EXECUTABLE="$node_dir/$(basename "$YYLO_NODE_EXECUTABLE")"
+    node_dir="${YYLO_NODE_EXECUTABLE%/*}"
+    if [[ "$node_dir" == "$YYLO_NODE_EXECUTABLE" ]]; then node_dir=.; fi
+    node_dir="$(cd "${node_dir:-/}" && pwd -P)"
+    YYLO_NODE_EXECUTABLE="$node_dir/${YYLO_NODE_EXECUTABLE##*/}"
     export YYLO_NODE_EXECUTABLE
     # A compatible ambient Node is already the first Node on PATH. Moving its
     # whole bin directory ahead of caller selectors also shadows yy/ypl and
@@ -178,7 +180,15 @@ establish_node_contract() {
     export PATH
 }
 
+# Private to this wrapper. Do not trust an inherited selection, and never
+# carry a cached decision across invocations or a changed PATH.
+validated_node_path=''
+validated_node_executable=''
 require_compatible_node() {
+    if [[ -n "$validated_node_executable" && "$PATH" == "$validated_node_path" &&
+          "${YYLO_NODE_EXECUTABLE:-}" == "$validated_node_executable" ]]; then
+        return 0
+    fi
     local ambient="" ambient_version="" candidate version major minor patch
     local nvm_root="" best_path="" best_major=-1 best_minor=-1 best_patch=-1
     YYLO_NODE_EXECUTABLE=""
@@ -192,6 +202,8 @@ require_compatible_node() {
             if (( major > 20 || (major == 20 && minor >= 10) )); then
                 YYLO_NODE_EXECUTABLE="$ambient"
                 establish_node_contract
+                validated_node_path="$PATH"
+                validated_node_executable="$YYLO_NODE_EXECUTABLE"
                 return 0
             fi
         fi
@@ -224,6 +236,8 @@ require_compatible_node() {
     if [ -n "$best_path" ]; then
         YYLO_NODE_EXECUTABLE="$best_path"
         establish_node_contract
+        validated_node_path="$PATH"
+        validated_node_executable="$YYLO_NODE_EXECUTABLE"
         return 0
     fi
 
@@ -272,7 +286,20 @@ preflight_command_shaped_invocation() {
 }
 
 read_runtime_version() {
-    local runtime="$1" output
+    local runtime="$1" output pkg_json
+    # Fast path for packaged dist/bin/cli.mjs runtimes: read package.json
+    # directly without spawning a ~150ms Node process. Mock/custom runtimes
+    # without that exact package layout fall back to probing --version.
+    if [[ "$runtime" == */dist/bin/cli.mjs ]] && [ -f "${runtime%/*}/invocation-boundary.mjs" ]; then
+        pkg_json="${runtime%/dist/bin/cli.mjs}/package.json"
+        if [ -f "$pkg_json" ]; then
+            output="$(sed -nE 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$pkg_json" | head -n 1)"
+            if [ -n "$output" ]; then
+                printf '%s\n' "$output"
+                return 0
+            fi
+        fi
+    fi
     # Probes are not lifecycle owners and must not consume the continuation.
     output="$(YYLO_PREFLIGHT_ONLY= YYLO_RUNTIME_PROBE=1 YYLO_WRAPPER_LIFECYCLE= "$YYLO_NODE_EXECUTABLE" "$runtime" --version 2>/dev/null)" || return 1
     printf '%s\n' "$output" | tail -n 1 | sed -E 's/^yylo[[:space:]]+//; s/^v//'
@@ -282,10 +309,11 @@ has_managed_workspace_marker() {
     local current parent
     current="$(pwd -P)"
     while true; do
-        [ -d "$current/.juno_task" ] && return 0
+        [ -e "$current/.juno_task" ] && return 0
         # Independent repositories never inherit an ancestor's board/runtime.
         [ -e "$current/.git" ] && return 1
-        parent="$(dirname "$current")"
+        parent="${current%/*}"
+        [ -n "$parent" ] || parent=/
         [ "$parent" != "$current" ] || return 1
         current="$parent"
     done
@@ -473,7 +501,32 @@ main() {
     # Control-plane help is runtime discovery, so it must use the controller's
     # selected executable too. This deliberately happens before lifecycle
     # recording and preserves terminal help semantics.
-    if requests_help "$@"; then
+    if [[ $# == 1 && ( "$1" == --version || "$1" == -V ) ]] &&
+       grep -q 'YYLO_VERSION_HANDSHAKE_V1' "$INVOCATION_BOUNDARY" 2>/dev/null; then
+        require_compatible_node || return $?
+        exec -a "$YYLO_LAUNCH_SURFACE_VALUE" "$YYLO_NODE_EXECUTABLE" "$INVOCATION_BOUNDARY" YYLO_VERSION_HANDSHAKE_V1
+    fi
+    # Exact root help is unambiguously terminal; it needs no classifier child.
+    if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then
+        require_compatible_node || return $?
+        exec_current_runtime "$@"
+    fi
+    # Ledger owns the entire argument tail, including help and "--". With
+    # no root options to validate, the compiled delegate needs no classifier
+    # process. Still route managed invocations through the selected runtime.
+    local ledger_delegate=0
+    case "${1:-}" in
+        ledger|wiki)
+            if grep -q 'YYLO_LEDGER_DIRECT_V1' "$CLI_ENTRYPOINT" 2>/dev/null; then
+                ledger_delegate=1
+                if ! has_managed_workspace_marker; then
+                    require_compatible_node || return $?
+                    exec_transparent_delegate_runtime "$@"
+                fi
+                if requests_help "$@"; then ledger_delegate=0; fi
+            fi ;;
+    esac
+    if [ "$ledger_delegate" -eq 0 ] && requests_help "$@"; then
         if classify_prebootstrap_command "$@"; then
             ROUTED_COMMAND_STATUS=""
             route_registered_product_control "$PREBOOTSTRAP_COMMAND" "$@" || {
@@ -487,8 +540,9 @@ main() {
         require_compatible_node || return $?
         if grep -q 'YYLO_HELP_PREFLIGHT_ONLY' "$CLI_ENTRYPOINT" 2>/dev/null; then
             local help_status=0
-            YYLO_HELP_PREFLIGHT_ONLY=1 "$YYLO_NODE_EXECUTABLE" "$CLI_ENTRYPOINT" "$@" || help_status=$?
+            YYLO_HELP_PREFLIGHT_ONLY=1 YYLO_RENDER_PREFLIGHT_HELP=1 "$YYLO_NODE_EXECUTABLE" "$CLI_ENTRYPOINT" "$@" || help_status=$?
             case "$help_status" in
+                81) return 0 ;; # help already rendered by this runtime
                 80) exec_current_runtime "$@" ;;
                 0) ;;
                 *) return "$help_status" ;;
@@ -499,6 +553,22 @@ main() {
         fi
     fi
 
+    # Run the classifier in the real process if there is nothing for a
+    # separate preflight to guard. Commit to exec here: don't probe for
+    # bootstrap now and then source a newly appeared file later. Control-plane
+    # routing and managed bootstrap retain their pre-dispatch checks below.
+    local direct=0
+    if classify_prebootstrap_command "$@"; then
+        case "$PREBOOTSTRAP_COMMAND" in info|where|capabilities|tmux|web) direct=1 ;; esac
+    elif [ ! -f "$BOOTSTRAP_SCRIPT" ]; then
+        direct=1
+    fi
+    if [ "$direct" = 1 ] && current_runtime_supports_lifecycle &&
+       grep -q 'YYLO_PREFLIGHT_ONLY' "$CLI_ENTRYPOINT" 2>/dev/null; then
+        require_compatible_node || return $?
+        exec_current_runtime "$@"
+    fi
+
     # Record the user-visible attempt before preflight, runtime routing, or
     # bootstrap. Current runtimes continue it in the same process; this wrapper
     # finalizes preflight/bootstrap failures and capability-unknown runtimes.
@@ -506,7 +576,7 @@ main() {
 
     # Unknown command-shaped input is checked by the compiled command surface
     # before bootstrap, hooks, providers, config, skills, or installers run.
-    preflight_command_shaped_invocation "$@" || {
+    [ "$ledger_delegate" -eq 1 ] || preflight_command_shaped_invocation "$@" || {
         local status=$?
         finish_wrapper_invocation "$status"
         return "$status"
@@ -556,10 +626,11 @@ main() {
     # Resolve with installed code before sourcing any project-owned shell bytes.
     local bootstrap_allowed=1
     if [ -d ".juno_task" ] && [ -f "$BOOTSTRAP_SCRIPT" ]; then
-        local bootstrap_resolution bootstrap_role
+        local bootstrap_resolution
         bootstrap_resolution="$(python3 "$PACKAGED_CONTROLLER_RESOLVER" --cwd "$PWD" --operation diagnostic --ignore-environment-assertions)" || return 2
-        bootstrap_role="$(printf '%s' "$bootstrap_resolution" | python3 -c 'import json,sys; print(json.load(sys.stdin)["role"])')" || return 2
-        [ "$bootstrap_role" != simple ] || bootstrap_allowed=0
+        if [[ "$bootstrap_resolution" == *'"role": "simple"'* || "$bootstrap_resolution" == *'"role":"simple"'* ]]; then
+            bootstrap_allowed=0
+        fi
     fi
 
     # Check if we're in an initialized managed yylo project
@@ -572,12 +643,14 @@ main() {
         # 4. Execute the command we pass to it
 
         if current_runtime_supports_lifecycle; then
-            YYLO_BOOTSTRAP_JUNO_VERSION="$(read_runtime_version "$CLI_ENTRYPOINT" || printf unknown)"
-            export YYLO_BOOTSTRAP_JUNO_VERSION
             YYLO_BOOTSTRAP_MACHINE=0
             for argument in "$@"; do
                 [ "$argument" = --execution-envelope ] && YYLO_BOOTSTRAP_MACHINE=1
             done
+            if [ "$YYLO_BOOTSTRAP_MACHINE" = 1 ]; then
+                YYLO_BOOTSTRAP_JUNO_VERSION="$(read_runtime_version "$CLI_ENTRYPOINT" || printf unknown)"
+                export YYLO_BOOTSTRAP_JUNO_VERSION
+            fi
             # Preserve the caller's data descriptor. Bootstrap diagnostics are
             # forced to stderr; the nested command restores stdout immediately
             # before replacing itself with the TypeScript CLI.

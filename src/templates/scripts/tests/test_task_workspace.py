@@ -925,7 +925,9 @@ class ValidationProfilesRoundTripTests(unittest.TestCase):
 
     def test_cleanup_policy_accepts_only_exact_hidden_dependency_cache_roots(self) -> None:
         # Keep this explicit so adding a name requires reviewing the public contract.
-        for root in (".venv", ".venv_backend", ".pytest_cache", ".mypy_cache", ".ruff_cache"):
+        for root in (".venv", ".venv_backend", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+                     ".next", ".turbo", ".nuxt", ".svelte-kit", ".vite", ".parcel-cache",
+                     ".eslintcache"):
             for path in (root, "backend/" + root):
                 with self.subTest(path=path):
                     self.write_config({**self.base_config(), "cleanup": {
@@ -934,9 +936,19 @@ class ValidationProfilesRoundTripTests(unittest.TestCase):
                     self.assertEqual(first["cleanup"]["disposable_paths"], [path])
                     self.write_config(first)
                     self.assertEqual(task_runtime.load_config(self.controller), first)
+        for path in (".juno_task/scripts/__pycache__", ".juno_task/scripts/tests/__pycache__",
+                     ".juno_task/scripts/.pytest_cache"):
+            with self.subTest(path=path):
+                self.write_config({**self.base_config(), "cleanup": {
+                    "after_merge": True, "disposable_paths": [path]}})
+                first = task_runtime.load_config(self.controller)
+                self.assertEqual(first["cleanup"]["disposable_paths"], [path])
+                self.write_config(first)
+                self.assertEqual(task_runtime.load_config(self.controller), first)
         for path in (".env", ".env.local", "scripts/.backend_env", ".git", ".juno_task",
+                     ".juno_task/.env", ".juno_task/logs", ".juno_task/.private/__pycache__",
                      ".ssh", ".cache", ".venv*", ".venv_private", ".venv_backend_backup",
-                     ".pytest_cache_private", ".private/.venv", ".venv/.env",
+                     ".pytest_cache_private", ".private/.venv", ".private/__pycache__", ".venv/.env",
                      "backend/.pytest_cache/data", "backend/../.venv", "backend//.venv",
                      "./.venv", ".venv/", ".venv/..", "backend/.env/.venv"):
             with self.subTest(path=path):

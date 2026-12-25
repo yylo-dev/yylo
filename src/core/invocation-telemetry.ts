@@ -109,6 +109,18 @@ async function ensurePrivateTelemetryDirectories(
   durabilityAnchor: string,
 ): Promise<void> {
   const telemetryDirectory = path.dirname(eventDirectory);
+  try {
+    const [evStat, telStat] = await Promise.all([
+      nodeFs.lstat(eventDirectory),
+      nodeFs.lstat(telemetryDirectory),
+    ]);
+    if (evStat.isDirectory() && (evStat.mode & 0o777) === 0o700
+        && telStat.isDirectory() && (telStat.mode & 0o777) === 0o700) {
+      return;
+    }
+  } catch {
+    // Directory missing or unreadable; create and durably sync below.
+  }
   await fs.ensureDir(eventDirectory, 0o700);
   await fs.chmod(telemetryDirectory, 0o700);
   await fs.chmod(eventDirectory, 0o700);

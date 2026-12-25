@@ -30,6 +30,21 @@ beforeAll(async () => chmod(wrapper, 0o755));
 afterEach(async () => Promise.all(fixtures.splice(0).map((item) => rm(item, { recursive: true, force: true }))));
 
 describe('built yy/yylo ledger delegation', () => {
+  it('runs bare Ledger help in one CLI process without separate preflights', async () => {
+    const item = await fixture();
+    const trace = path.join(item.root, 'trace');
+    const probe = path.join(item.root, 'probe.cjs');
+    await writeFile(probe, "require('node:fs').appendFileSync(process.env.TRACE, process.argv[1] + '\\n')");
+    const result = await execa(wrapper, ['ledger', '--help'], {
+      cwd: item.root, env: { ...item.env, TRACE: trace, NODE_OPTIONS: '--require "' + probe + '"' },
+      input: '',
+    });
+    expect(result.stdout).toBe('standalone stdout');
+    const processes = (await readFile(trace, 'utf8')).trim().split('\n').map(file => path.basename(file));
+    expect(processes.filter(name => name.endsWith('.mjs'))).toEqual(['cli.mjs']);
+    expect(processes.filter(name => name === 'yylo-ledger')).toHaveLength(2);
+  });
+
   it.each([['yy', 'ledger'], ['yylo', 'ledger'], ['yy', 'wiki'], ['yylo', 'wiki']])('preserves %s %s args, help, stdio, cwd, environment, and exit status', async (surface, command) => {
     const item = await fixture();
     await import('node:fs/promises').then(async ({ symlink }) => {

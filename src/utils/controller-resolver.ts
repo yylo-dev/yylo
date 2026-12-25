@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as path from 'node:path';
-import { existsSync as requireExists, readFileSync, realpathSync } from 'node:fs';
+import { existsSync as requireExists, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildChildProcessEnvironment } from '../core/child-process-environment.js';
 
@@ -86,6 +86,86 @@ export async function childProfileDirectory(workingDirectory: string): Promise<s
   return path.resolve((JSON.parse(stdout) as ControllerResolution).path);
 }
 
+interface CachedControllerResolution {
+  fingerprint: string;
+  value: ControllerResolution;
+}
+
+const controllerResolutionCache = new Map<string, CachedControllerResolution>();
+
+function statStamp(filePath: string): string {
+  try {
+    const st = statSync(filePath);
+    return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+function resolverCacheFingerprint(
+  workingDirectory: string,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  if (env.GIT_DIR || env.GIT_COMMON_DIR || env.GIT_WORK_TREE || env.GIT_CONFIG_GLOBAL || env.GIT_CONFIG_PARAMETERS) {
+    return null;
+  }
+  const phys = discoveryDirectory(workingDirectory);
+  let cursor = phys;
+  let gitDir: string | null = null;
+  let commonDir: string | null = null;
+  let repoRoot: string | null = null;
+  while (true) {
+    const dotGit = path.join(cursor, '.git');
+    try {
+      const st = lstatSync(dotGit);
+      repoRoot = cursor;
+      if (st.isDirectory()) {
+        gitDir = dotGit;
+        commonDir = dotGit;
+      } else if (st.isFile()) {
+        const raw = readFileSync(dotGit, 'utf8').trim();
+        if (!raw.startsWith('gitdir:')) return null;
+        const target = raw.slice('gitdir:'.length).trim();
+        gitDir = path.isAbsolute(target) ? target : path.resolve(cursor, target);
+        const commondirFile = path.join(gitDir, 'commondir');
+        if (requireExists(commondirFile)) {
+          const rel = readFileSync(commondirFile, 'utf8').trim();
+          commonDir = path.isAbsolute(rel) ? rel : path.resolve(gitDir, rel);
+        } else {
+          commonDir = gitDir;
+        }
+      } else {
+        return null;
+      }
+      break;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+  }
+  const root = repoRoot ?? phys;
+  const envStamp = [
+    env.JUNO_TASK_ROOT ?? '',
+    env.JUNO_CONTROLLER_BRANCH ?? '',
+    env.JUNO_WORKSPACE_ROLE ?? '',
+    env.JUNO_WORKSPACE_ENFORCEMENT ?? '',
+    env.JUNO_CONTROL_EFFECTIVE_ROOT ?? '',
+    env.JUNO_CONTROL_INVOCATION_ROOT ?? '',
+    env.JUNO_CONTROL_INVOCATION_ROLE ?? '',
+  ].join('\0');
+  const gitStamps = gitDir && commonDir
+    ? [
+        statStamp(path.join(commonDir, 'config')),
+        statStamp(path.join(gitDir, 'config.worktree')),
+        statStamp(path.join(gitDir, 'HEAD')),
+      ].join('|')
+    : 'nogit';
+  const cfgStamp = statStamp(path.join(root, '.juno_task', 'config.json'));
+  const simpleInitStamp = statStamp(path.join(root, '.yylo-simple-init'));
+  return `${envStamp}\n${gitStamps}\n${cfgStamp}\n${simpleInitStamp}`;
+}
+
 /** Invoke the installed shared resolver so wrappers, runners, and Node use one contract. */
 export function resolveController(
   workingDirectory: string,
@@ -118,6 +198,18 @@ export function resolveController(
     delete env.JUNO_CONTROLLER_BRANCH;
     delete env.JUNO_WORKSPACE_ROLE;
   }
+  const physCwd = discoveryDirectory(workingDirectory);
+  const cacheKey = `${resolver}\0${physCwd}\0${operation}\0${Boolean(options.ignoreEnvironmentAssertions)}\0${simpleHint}`;
+  const fingerprint = resolverCacheFingerprint(physCwd, env);
+  if (fingerprint !== null) {
+    const cached = controllerResolutionCache.get(cacheKey);
+    if (cached && cached.fingerprint === fingerprint) {
+      // Only reuse valid resolutions for controllers/tasks without dynamic sparse dirt checks.
+      if (cached.value.valid && !cached.value.controller_workspace) {
+        return { ...cached.value, diagnostics: [...cached.value.diagnostics] };
+      }
+    }
+  }
   const output = execFileSync('python3', [resolver, '--cwd', workingDirectory, '--operation', operation], {
     cwd: workingDirectory,
     env,
@@ -126,7 +218,15 @@ export function resolveController(
     maxBuffer: 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return JSON.parse(output) as ControllerResolution;
+  const parsed = JSON.parse(output) as ControllerResolution;
+  if (fingerprint !== null && parsed.valid && !parsed.controller_workspace) {
+    // Also verify the controller's own HEAD/config hasn't changed if controller != current_root
+    if (path.resolve(parsed.path) === path.resolve(parsed.current_root)) {
+      if (controllerResolutionCache.size > 64) controllerResolutionCache.clear();
+      controllerResolutionCache.set(cacheKey, { fingerprint, value: parsed });
+    }
+  }
+  return parsed;
 }
 
 export interface AutomaticProjectBootstrapPolicy {

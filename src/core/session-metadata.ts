@@ -21,7 +21,44 @@ function canonicalPath(candidate: string): string {
   }
 }
 
+function gitCommonDirectoryFromFs(workingDirectory: string): string | null | undefined {
+  // Respect explicit Git environment overrides by deferring to git rev-parse.
+  if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_WORK_TREE) {
+    return undefined;
+  }
+  let current = workingDirectory;
+  while (true) {
+    const dotGit = path.join(current, '.git');
+    try {
+      const stat = fs.lstatSync(dotGit);
+      if (stat.isDirectory()) {
+        return canonicalPath(dotGit);
+      }
+      if (stat.isFile()) {
+        const raw = fs.readFileSync(dotGit, 'utf8').trim();
+        if (!raw.startsWith('gitdir:')) return undefined;
+        const target = raw.slice('gitdir:'.length).trim();
+        const gitDir = canonicalPath(path.isAbsolute(target) ? target : path.resolve(current, target));
+        const commondirFile = path.join(gitDir, 'commondir');
+        if (fs.existsSync(commondirFile)) {
+          const rel = fs.readFileSync(commondirFile, 'utf8').trim();
+          return canonicalPath(path.isAbsolute(rel) ? rel : path.resolve(gitDir, rel));
+        }
+        return gitDir;
+      }
+      return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
 function gitCommonDirectory(workingDirectory: string): string | null {
+  const fast = gitCommonDirectoryFromFs(workingDirectory);
+  if (fast !== undefined) return fast;
   try {
     const output = childProcess.execFileSync(
       'git', ['-C', workingDirectory, 'rev-parse', '--path-format=absolute', '--git-common-dir'],

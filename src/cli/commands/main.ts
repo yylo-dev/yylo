@@ -887,6 +887,34 @@ async function readSessionHistoryDocument(
   return emptyDocument;
 }
 
+function tryFastPrependSessionHistory(
+  raw: string,
+  entry: SessionHistoryEntry,
+): string | null {
+  // Fast O(1) prepend for large existing session_history.json files (>64 KiB)
+  // without parsing and pretty-printing thousands of older entries on every run.
+  const trimmedEnd = raw.trimEnd();
+  if (!trimmedEnd.endsWith(']') && !trimmedEnd.endsWith('}')) return null;
+  const openMatch = /^\{\s*"version"\s*:\s*\d+\s*,\s*"sessions"\s*:\s*\[/.exec(raw);
+  if (!openMatch) return null;
+  const closeMatch = /\]\s*\}\s*$/.exec(raw);
+  if (!closeMatch) return null;
+  const insertAt = openMatch[0].length;
+  const rest = raw.slice(insertAt);
+  const hasExisting = /^\s*\{/.test(rest);
+  const serialized = JSON.stringify(entry, null, 2)
+    .split('\n')
+    .map((line) => `    ${line}`)
+    .join('\n');
+  if (hasExisting) {
+    return `${raw.slice(0, insertAt)}\n${serialized},${rest}`;
+  }
+  if (/^\s*\]\s*\}\s*$/.test(rest)) {
+    return `${raw.slice(0, insertAt)}\n${serialized}\n  ${rest.trimStart()}`;
+  }
+  return null;
+}
+
 async function persistSessionHistory(result: ExecutionResult, verboseLevel: number): Promise<void> {
   try {
     if (
@@ -907,8 +935,19 @@ async function persistSessionHistory(result: ExecutionResult, verboseLevel: numb
 
     const metadataDirectory = path.dirname(historyPath);
     await withSessionMetadataLock(metadataDirectory, SESSION_HISTORY_FILE_NAME, async () => {
+      const entry = buildSessionHistoryEntry(result);
+      if (await fs.pathExists(historyPath)) {
+        const raw = await fs.readFile(historyPath, 'utf-8');
+        if (raw.length > 65_536) {
+          const updated = tryFastPrependSessionHistory(raw, entry);
+          if (updated !== null) {
+            await fs.writeFile(historyPath, updated, 'utf-8');
+            return;
+          }
+        }
+      }
       const document = await readSessionHistoryDocument(historyPath, verboseLevel);
-      document.sessions.unshift(buildSessionHistoryEntry(result));
+      document.sessions.unshift(entry);
       await fs.writeJson(historyPath, document, { spaces: 2 });
     });
   } catch (error) {

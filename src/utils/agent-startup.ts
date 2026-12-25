@@ -34,20 +34,34 @@ function git(cwd: string, ...args: string[]): string {
   }
 }
 
+function findGitRootFast(physicalCwd: string): string {
+  if (!process.env.GIT_DIR && !process.env.GIT_WORK_TREE) {
+    let cursor = physicalCwd;
+    while (true) {
+      if (existsSync(path.join(cursor, '.git'))) return cursor;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return '';
+      cursor = parent;
+    }
+  }
+  return git(physicalCwd, 'rev-parse', '--show-toplevel');
+}
+
 /** Discover presence only, never infer controller ownership from directory/child names. */
 export function resolveAgentWorkspace(cwd: string, delegatedController?: string,
   operation: 'diagnostic' | 'orchestration' = 'orchestration'): ControllerResolution {
   try {
     const physicalCwd = realpathSync(cwd);
-    const repository = git(physicalCwd, 'rev-parse', '--show-toplevel');
+    const repository = findGitRootFast(physicalCwd);
     const root = repository || physicalCwd;
-    const registration = repository && (
+    const simple = hasSimpleWorkspaceHint(physicalCwd);
+    const initialized = existsSync(path.join(root, '.juno_task')) || simple;
+    // Only probe git config when .juno_task/simple markers are absent (uninitialized repos).
+    const registration = (!initialized && repository) ? (
       git(root, 'config', '--get-all', 'juno.controller.path') ||
       git(root, 'config', '--get-all', 'juno.controller.branch') ||
       git(root, 'config', '--worktree', '--get', 'juno.workspace.role')
-    );
-    const simple = hasSimpleWorkspaceHint(physicalCwd);
-    const initialized = existsSync(path.join(root, '.juno_task')) || simple;
+    ) : '';
     if (!registration && !initialized) {
       if (delegatedController || process.env.JUNO_TASK_ROOT || process.env.JUNO_CONTROLLER_BRANCH || process.env.JUNO_WORKSPACE_ROLE) {
         throw new Error(`Unregistered agent directory ${JSON.stringify(physicalCwd)} cannot inherit controller authority. `

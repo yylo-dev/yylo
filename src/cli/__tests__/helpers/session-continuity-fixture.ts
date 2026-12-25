@@ -75,8 +75,6 @@ export function createSessionContinuityConfig(
     logLevel: 'info',
     verbose: 0,
     quiet: true,
-    mcpTimeout: 30000,
-    mcpRetries: 0,
     onHourlyLimit: 'raise',
     interactive: false,
     headlessMode: true,

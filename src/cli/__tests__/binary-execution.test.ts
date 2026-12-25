@@ -2296,6 +2296,11 @@ echo "RUN_UNTIL_ARGS:$*"
         const result = await executeCLI([continueAlias, '-p', 'next step', '-i', 'invalid'], {
           expectError: true,
           env: {
+            // This new temp directory has no managed controller. Do not
+            // inherit the test runner's separate controller registration.
+            JUNO_TASK_ROOT: '',
+            JUNO_WORKSPACE_ROLE: '',
+            JUNO_CONTROLLER_BRANCH: '',
             YYLO_CONTINUE_SCOPE: `binary-continue-alias-${continueAlias}`,
           },
         });

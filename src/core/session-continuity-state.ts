@@ -494,10 +494,47 @@ export async function persistContinueScopeSnapshot(
   });
 }
 
+const READ_LAST_USED_TOUCH_INTERVAL_MS = 60 * 60 * 1_000;
+
 export async function resolveScopedContinueSessionState(
   options: SessionContinuityStateContext,
 ): Promise<ScopedContinueSessionState> {
   const context = resolveContext(options);
+  // Fast lock-free read when clock is not injected and the scope's lastUsedAt
+  // is already fresh (within 1h) and within retention bounds. Execution writes
+  // always update lastUsedAt and run retention under the lock on completion.
+  if (options.now === undefined) {
+    const document = await loadSessionContinuityDocument(options.workingDirectory);
+    const scope = document.scopes[context.scopeHash];
+    if (!scope) {
+      return {
+        context,
+        activeBranch: null,
+        resolvedSessionId: '',
+        settings: null,
+        serializedSettings: null,
+      };
+    }
+    const entry = scope.branches[scope.active];
+    if (!entry) {
+      throw new SessionContinuityStateError(
+        `Active branch '${scope.active}' is missing for continue scope ${context.scopeHash}.`,
+      );
+    }
+    const ageMs = Date.now() - Date.parse(scope.lastUsedAt);
+    const scopeCount = Object.keys(document.scopes).length;
+    if (ageMs >= 0 && ageMs < READ_LAST_USED_TOUCH_INTERVAL_MS && scopeCount <= CONTINUITY_INACTIVE_SCOPE_LIMIT) {
+      const activeBranch = toListed(scope.active, scope.active, entry);
+      delete (activeBranch as Partial<ListedSessionBranch>).active;
+      return {
+        context,
+        activeBranch: activeBranch as ActiveSessionBranch,
+        resolvedSessionId: entry.session_id,
+        settings: scope.settings,
+        serializedSettings: scope.settings ? JSON.stringify(scope.settings) : null,
+      };
+    }
+  }
   return mutate(options.workingDirectory, context.scopeHash, options.now, (document) => {
     const scope = document.scopes[context.scopeHash];
     if (!scope)

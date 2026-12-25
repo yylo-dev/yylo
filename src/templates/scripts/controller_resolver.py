@@ -23,6 +23,80 @@ def git(cwd: Path, *args: str) -> Optional[str]:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _git_repo_info(cwd: Path) -> Optional[tuple[Path, Path, Path]]:
+    """Return (toplevel, git_dir, git_common_dir) in a single git invocation."""
+    result = subprocess.run(
+        ["git", "-C", str(cwd), "rev-parse", "--path-format=absolute",
+         "--show-toplevel", "--git-dir", "--git-common-dir"],
+        text=True, capture_output=True,
+    )
+    if result.returncode != 0:
+        return None
+    lines = result.stdout.splitlines()
+    if len(lines) < 3:
+        return None
+    return Path(lines[0]).resolve(), Path(lines[1]).resolve(), Path(lines[2]).resolve()
+
+
+def _git_config_map(cwd: Path, scope: str) -> dict[str, list[str]]:
+    """Read all juno.(controller|workspace).* keys for one scope in a single git call."""
+    result = subprocess.run(
+        ["git", "-C", str(cwd), "config", scope, "--null", "--get-regexp", r"^juno\.(controller|workspace)\."],
+        text=True, capture_output=True,
+    )
+    values: dict[str, list[str]] = {}
+    if result.returncode != 0 or not result.stdout:
+        return values
+    for entry in result.stdout.split("\0"):
+        if not entry:
+            continue
+        key, sep, val = entry.partition("\n")
+        if sep:
+            values.setdefault(key.lower(), []).append(val.strip())
+    return values
+
+
+def _read_head_and_branch(repo_path: Path, git_dir: Optional[Path] = None,
+                          common_dir: Optional[Path] = None) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Return (short_branch, full_ref, head_sha) without spawning git when safe."""
+    if git_dir is not None and common_dir is not None and not (
+        os.environ.get("GIT_DIR") or os.environ.get("GIT_COMMON_DIR")
+    ):
+        try:
+            head_text = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+            if head_text.startswith("ref:"):
+                full_ref = head_text[4:].strip()
+                short_branch = full_ref[len("refs/heads/"):] if full_ref.startswith("refs/heads/") else full_ref
+                head_sha: Optional[str] = None
+                for base in (git_dir, common_dir):
+                    ref_path = base / full_ref
+                    if ref_path.is_file():
+                        candidate = ref_path.read_text(encoding="utf-8").strip()
+                        if len(candidate) in (40, 64) and all(c in "0123456789abcdefABCDEF" for c in candidate):
+                            head_sha = candidate
+                            break
+                if head_sha is None:
+                    packed = common_dir / "packed-refs"
+                    if packed.is_file():
+                        suffix = " " + full_ref
+                        for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                            if line and line[0] not in ("#", "^") and line.endswith(suffix):
+                                candidate = line[:-len(suffix)].strip()
+                                if len(candidate) in (40, 64):
+                                    head_sha = candidate
+                                    break
+                if head_sha is not None:
+                    return short_branch, full_ref, head_sha
+            elif len(head_text) in (40, 64) and all(c in "0123456789abcdefABCDEF" for c in head_text):
+                return None, None, head_text
+        except OSError:
+            pass
+    actual_branch = git(repo_path, "symbolic-ref", "--quiet", "--short", "HEAD")
+    actual_full_branch = git(repo_path, "symbolic-ref", "--quiet", "HEAD")
+    head_sha = git(repo_path, "rev-parse", "HEAD")
+    return actual_branch, actual_full_branch, head_sha
+
+
 def canonical(value: str, base: Path) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
@@ -152,8 +226,11 @@ def resolve_simple(cwd: Path, root: Path, has_git: bool, operation: str) -> Opti
 
 def resolve(cwd: Path, operation: str, ignore_environment_assertions: bool = False) -> dict[str, object]:
     cwd = cwd.resolve()
-    repo_root_text = git(cwd, "rev-parse", "--show-toplevel")
-    current_root = Path(repo_root_text).resolve() if repo_root_text else cwd
+    repo_info = _git_repo_info(cwd)
+    repo_root_text = str(repo_info[0]) if repo_info else None
+    current_root = repo_info[0] if repo_info else cwd
+    current_git_dir = repo_info[1] if repo_info else None
+    current_common_dir = repo_info[2] if repo_info else None
     simple = resolve_simple(cwd, current_root, bool(repo_root_text), operation)
     if simple is not None:
         return simple
@@ -165,8 +242,10 @@ def resolve(cwd: Path, operation: str, ignore_environment_assertions: bool = Fal
         enforcement = "strict"
 
     explicit = os.environ.get("JUNO_TASK_ROOT", "").strip()
-    path_values = config_values(cwd, "juno.controller.path") if repo_root_text else []
-    branch_values = config_values(cwd, "juno.controller.branch") if repo_root_text else []
+    local_cfg = _git_config_map(cwd, "--local") if repo_root_text else {}
+    wt_cfg = _git_config_map(cwd, "--worktree") if repo_root_text else {}
+    path_values = local_cfg.get("juno.controller.path", [])
+    branch_values = local_cfg.get("juno.controller.branch", [])
     registration_errors: list[str] = []
     if len(path_values) > 1:
         registration_errors.append("controller registration is ambiguous: juno.controller.path has multiple values")
@@ -185,20 +264,24 @@ def resolve(cwd: Path, operation: str, ignore_environment_assertions: bool = Fal
         "non-git-current-root" if local_initialized_root else
         "environment" if explicit else "current-root"
     )
+    primary_wt = bool(current_git_dir and current_common_dir and current_git_dir == current_common_dir)
     persisted_controller = canonical(registered, current_root) if registered else (
-        current_root if (repo_root_text and is_primary_worktree(current_root)) or local_initialized_root else None
+        current_root if (repo_root_text and primary_wt) or local_initialized_root else None
     )
     asserted_controller = canonical(explicit, current_root) if explicit and not local_initialized_root else None
     controller = persisted_controller or asserted_controller or current_root
     expected_branch = branch_values[0] if registered and len(branch_values) == 1 else None
     asserted_branch = os.environ.get("JUNO_CONTROLLER_BRANCH", "").strip() or None
-    persisted_role = worktree_config(cwd, "juno.workspace.role") if repo_root_text else None
-    role_base = worktree_config(cwd, "juno.workspace.roleBase") if repo_root_text else None
-    task_id = worktree_config(cwd, "juno.workspace.taskId") if repo_root_text else None
-    manifest_identity = worktree_config(cwd, "juno.workspace.manifestIdentity") if repo_root_text else None
-    create_receipt_sha256 = worktree_config(cwd, "juno.workspace.createReceiptSha256") if repo_root_text else None
-    expected_paths_sha256 = worktree_config(cwd, "juno.workspace.expectedPathsSha256") if repo_root_text else None
-    role_authority = worktree_config(cwd, "juno.workspace.roleAuthority") if repo_root_text else None
+    def _wt_get(key: str) -> Optional[str]:
+        vals = wt_cfg.get(key.lower())
+        return vals[-1] if vals else None
+    persisted_role = _wt_get("juno.workspace.role") if repo_root_text else None
+    role_base = _wt_get("juno.workspace.roleBase") if repo_root_text else None
+    task_id = _wt_get("juno.workspace.taskId") if repo_root_text else None
+    manifest_identity = _wt_get("juno.workspace.manifestIdentity") if repo_root_text else None
+    create_receipt_sha256 = _wt_get("juno.workspace.createReceiptSha256") if repo_root_text else None
+    expected_paths_sha256 = _wt_get("juno.workspace.expectedPathsSha256") if repo_root_text else None
+    role_authority = _wt_get("juno.workspace.roleAuthority") if repo_root_text else None
     if not repo_root_text:
         role = "controller"
         role_source = "non-git-current-root"
@@ -234,15 +317,22 @@ def resolve(cwd: Path, operation: str, ignore_environment_assertions: bool = Fal
     elif not (controller / ".juno_task").is_dir():
         errors.append(f"configured controller has no .juno_task directory: {controller}")
     else:
-        actual_branch = git(controller, "symbolic-ref", "--quiet", "--short", "HEAD")
-        actual_full_branch = git(controller, "symbolic-ref", "--quiet", "HEAD")
+        if controller == current_root and repo_info is not None:
+            ctrl_git_dir, ctrl_common_dir = current_git_dir, current_common_dir
+        else:
+            ctrl_info = _git_repo_info(controller)
+            ctrl_git_dir = ctrl_info[1] if ctrl_info else None
+            ctrl_common_dir = ctrl_info[2] if ctrl_info else None
+        actual_branch, actual_full_branch, controller_head = _read_head_and_branch(
+            controller, ctrl_git_dir, ctrl_common_dir
+        )
         result["actual_branch"] = actual_branch
         result["controller_ref"] = actual_full_branch
-        result["controller_head"] = git(controller, "rev-parse", "HEAD")
-        result["git_common_dir"] = repository_identity(controller)
+        result["controller_head"] = controller_head
+        controller_identity = str(ctrl_common_dir) if ctrl_common_dir else None
+        result["git_common_dir"] = controller_identity
         if repo_root_text:
-            current_identity = repository_identity(current_root)
-            controller_identity = repository_identity(controller)
+            current_identity = str(current_common_dir) if current_common_dir else None
             if not current_identity or current_identity != controller_identity:
                 errors.append("configured controller is not a linked worktree of the invoking repository")
         if expected_branch and normalized_branch_ref(actual_full_branch) != normalized_branch_ref(expected_branch):

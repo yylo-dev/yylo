@@ -341,8 +341,27 @@
   "cleanup": {
     "after_merge": false,
     "disposable_paths": [
+      ".juno_task/scripts/__pycache__",
+      ".juno_task/scripts/tests/__pycache__",
+      ".venv",
+      "frontend/.next",
+      "frontend/node_modules",
+      "frontend/tsconfig.tsbuildinfo",
+      "juno-benchmark/dist",
+      "juno-benchmark/node_modules",
+      "juno-code/.pytest_cache",
+      "juno-code/dist",
       "juno-code/node_modules",
-      "juno-benchmark/node_modules"
+      "juno-code/scripts/test-support/__pycache__",
+      "juno-code/src/templates/maintenance/__pycache__",
+      "juno-code/src/templates/maintenance/tests/__pycache__",
+      "juno-code/src/templates/scripts/__pycache__",
+      "juno-code/src/templates/scripts/logs",
+      "juno-code/src/templates/scripts/tests/__pycache__",
+      "juno-code/src/templates/services/__pycache__",
+      "juno-code/test_claude_service/__pycache__",
+      "juno-code/test_pi_service/__pycache__",
+      "scripts/__pycache__"
     ]
   }
 }

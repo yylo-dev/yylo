@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 
 import {
   InvocationLifecycle,
+  runWithInvocationLifecycle,
   WRAPPER_LIFECYCLE_ENV,
   type InvocationContinuation,
   type InvocationStatus,
@@ -25,6 +26,14 @@ function validState(value: unknown): value is InvocationContinuation {
 
 async function main(): Promise<void> {
   const [mode = 'start', first = process.cwd(), stateFile, explicitStatus] = process.argv.slice(2);
+  // Exact public version handshake. Own the same durable start/finish pair as
+  // cli.mjs without importing its command tree or starting a second process.
+  if (mode === 'YYLO_VERSION_HANDSHAKE_V1') {
+    const lifecycle = new InvocationLifecycle({ workingDirectory: process.cwd(),
+      junoCodeVersion: version, launchSurface: launchSurface() });
+    await runWithInvocationLifecycle(lifecycle, async () => { process.stdout.write(`${version}\n`); });
+    return;
+  }
   if (!stateFile) throw new Error('missing private boundary state path');
 
   if (mode === 'finish') {

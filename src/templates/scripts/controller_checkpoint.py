@@ -267,17 +267,27 @@ def load_config(root: Path) -> tuple[tuple[str, ...], dict[str, Any]]:
     return include, agent
 
 
+_POLICY_CACHE: dict[tuple[str, int, int], dict[str, Any] | None] = {}
+
+
 def metadata_controller_policy(root: Path) -> dict[str, Any] | None:
     """Load the same reviewed policy consumed by runtime-bootstrap."""
     config_path = root / ".juno_task/config.json"
     if not config_path.is_file():
         return None
     try:
+        st_cfg = config_path.stat()
+        policy_path = root / ".juno_task/config/metadata-controller.json"
+        st_pol_mtime = policy_path.stat().st_mtime_ns if policy_path.is_file() else -1
+        cache_key = (str(root), st_cfg.st_mtime_ns, st_pol_mtime)
+        if cache_key in _POLICY_CACHE:
+            return _POLICY_CACHE[cache_key]
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise CheckpointError(f"invalid controller configuration: {exc}") from exc
     workspace = config.get("controllerWorkspace") if isinstance(config, dict) else None
     if not isinstance(workspace, dict) or workspace.get("mode") != "metadata-only":
+        _POLICY_CACHE[cache_key] = None
         return None
     if metadata_boundary is None:
         raise CheckpointError(
@@ -285,7 +295,9 @@ def metadata_controller_policy(root: Path) -> dict[str, Any] | None:
     if workspace.get("policy") != ".juno_task/config/metadata-controller.json":
         raise CheckpointError("metadata controller policy must use the canonical tracked path")
     try:
-        return metadata_boundary.load_policy(root / workspace["policy"])
+        loaded = metadata_boundary.load_policy(root / workspace["policy"])
+        _POLICY_CACHE[cache_key] = loaded
+        return loaded
     except metadata_boundary.BoundaryError as exc:
         raise CheckpointError(f"metadata controller policy refused: {exc}") from exc
 

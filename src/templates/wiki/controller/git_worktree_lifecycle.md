@@ -199,9 +199,14 @@ Example controller `.juno_task/config/task-workspace.json` policy:
 ```
 
 Hidden paths are rejected except explicitly listed roots named `.venv`,
-`.venv_backend`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache`. The name must be
-the final component with no hidden parents; `backend/.venv` is valid, while
-`.private/.venv` and `.venv/.env` are not. Hydration does not grant cleanup
+`.venv_backend`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.next`,
+`.turbo`, `.nuxt`, `.svelte-kit`, `.vite`, `.parcel-cache`, or `.eslintcache`,
+and exact cache paths under `.juno_task` ending in `__pycache__` or one of
+those roots (such as `.juno_task/scripts/__pycache__` and
+`.juno_task/scripts/tests/__pycache__`). The name must be the final component
+with no other hidden parents; `backend/.venv` and `.juno_task/scripts/__pycache__`
+are valid, while `.juno_task`, `.juno_task/logs`, `.private/.venv` and
+`.venv/.env` are not. Hydration does not grant cleanup
 authority: its outputs may contain secrets. Upgrade both the CLI and managed
 controller runtime before adding a hidden dependency root to an existing policy.
 For a hydrated `.venv_backend`, append exactly `.venv_backend` to

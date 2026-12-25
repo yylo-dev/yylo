@@ -1495,5 +1495,18 @@ describe('ExecutionEngine', () => {
       expect(request.maxIterations).toBe(1);
       expect(request.requestId).toMatch(/^req-/);
     });
+
+    it('should not sleep between iterations after the final iteration completes', async () => {
+      const sleepSpy = vi.spyOn(engine as any, 'sleep');
+      const request = makeRequest({
+        instruction: 'Single iteration check',
+        subagent: 'pi',
+        maxIterations: 1,
+      });
+
+      const result = await engine.execute(request);
+      expect(result.status).toBe(ExecutionStatus.COMPLETED);
+      expect(sleepSpy).not.toHaveBeenCalled();
+    });
   });
 });

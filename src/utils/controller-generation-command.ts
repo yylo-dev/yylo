@@ -202,7 +202,13 @@ export async function prepareControllerCommand(cwd: string, commandArgs: string[
     // The hop ends only after this runtime passes admission and the locked
     // readback. Do not leak its loop guard into providers/hooks and their new
     // CLI invocations. This marker grants no runtime or controller authority.
-    if (assessment.disposition === 'ready') delete process.env.YYLO_GENERATION_REDISPATCH;
+    if (assessment.disposition === 'ready') {
+      if (process.env.YYLO_GENERATION_REDISPATCH === process.argv[1]) {
+        const { noteRetainedContinueLauncher } = await import('../core/continue-scope.js');
+        noteRetainedContinueLauncher();
+      }
+      delete process.env.YYLO_GENERATION_REDISPATCH;
+    }
     return false;
   }
   if (process.env.YYLO_GENERATION_REDISPATCH) {
