@@ -28,10 +28,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: '-D warnings'
-  # Override these in monorepo vs multi-checkout layouts as needed:
-  YYLO_CLI_DIR: ${{ github.workspace }}/yylo-cli
-  YYLO_LEDGER_DIR: ${{ github.workspace }}/yylo-ledger-rs
-  YYLO_FLOW_DIR: ${{ github.workspace }}/yylo-flow-rs
+  # Override these in monorepo vs multi-checkout layouts as needed
+  # (kept distinct from runtime YYLO_LEDGER_DIR so cargo test does not redirect ledger storage):
+  SRC_CLI_DIR: ${{ github.workspace }}/yylo-cli
+  SRC_LEDGER_DIR: ${{ github.workspace }}/yylo-ledger-rs
+  SRC_FLOW_DIR: ${{ github.workspace }}/yylo-flow-rs
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -55,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          CLI_VER="$(awk '/^\[package\]/{p=1;next}/^\[/{p=0}p&&/^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/,"");print;exit}' "${YYLO_CLI_DIR}/Cargo.toml")"
+          CLI_VER="$(awk '/^\[package\]/{p=1;next}/^\[/{p=0}p&&/^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/,"");print;exit}' "${SRC_CLI_DIR}/Cargo.toml")"
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
             TAG_VER="${TAG#v}"
@@ -73,7 +74,7 @@ jobs:
           fi
 
           # Enforce strict zero external Cargo dependencies across all 3 crates
-          for dir in "${YYLO_CLI_DIR}" "${YYLO_LEDGER_DIR}" "${YYLO_FLOW_DIR}"; do
+          for dir in "${SRC_CLI_DIR}" "${SRC_LEDGER_DIR}" "${SRC_FLOW_DIR}"; do
             [ -f "${dir}/Cargo.toml" ] || continue
             deps="$(awk '/^\[(dev-|build-)?dependencies\]/{d=1;next}/^\[/{d=0}d{sub(/#.*$/,"");gsub(/^[[:space:]]+|[[:space:]]+$/,"");if(length)print}' "${dir}/Cargo.toml")"
             if [ -n "${deps}" ]; then
@@ -182,9 +183,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.YYLO_CLI_DIR }}/target/${{ matrix.rust_target }}/release
-            ${{ env.YYLO_LEDGER_DIR }}/target/${{ matrix.rust_target }}/release
-            ${{ env.YYLO_FLOW_DIR }}/target/${{ matrix.rust_target }}/release
+            ${{ env.SRC_CLI_DIR }}/target/${{ matrix.rust_target }}/release
+            ${{ env.SRC_LEDGER_DIR }}/target/${{ matrix.rust_target }}/release
+            ${{ env.SRC_FLOW_DIR }}/target/${{ matrix.rust_target }}/release
           key: yylo-v3-${{ matrix.target_id }}-${{ hashFiles('**/Cargo.toml', '**/src/**/*.rs') }}
           restore-keys: |
             yylo-v3-${{ matrix.target_id }}-
@@ -215,7 +216,7 @@ jobs:
           }
 
           pids=""
-          for dir in "${YYLO_CLI_DIR}" "${YYLO_LEDGER_DIR}" "${YYLO_FLOW_DIR}"; do
+          for dir in "${SRC_CLI_DIR}" "${SRC_LEDGER_DIR}" "${SRC_FLOW_DIR}"; do
             build_crate "$dir" &
             pids="${pids} $!"
           done
@@ -228,7 +229,10 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/release-${{ matrix.target_id }}"
-          bash "${YYLO_CLI_DIR}/scripts/yylo-release" pack \
+          YYLO_CLI_DIR="${SRC_CLI_DIR}" \
+          YYLO_LEDGER_DIR="${SRC_LEDGER_DIR}" \
+          YYLO_FLOW_DIR="${SRC_FLOW_DIR}" \
+          bash "${SRC_CLI_DIR}/scripts/yylo-release" pack \
             --out "${OUT}" \
             --target "${{ matrix.target_id }}" \
             --skip-build

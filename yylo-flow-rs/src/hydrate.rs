@@ -772,6 +772,7 @@ fn clone_dir_linux_ficlone(src: &Path, dst: &Path) -> Result<&'static str, Strin
     }
 }
 
+#[allow(dead_code)]
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     let dir_meta =
         fs::metadata(src).map_err(|e| format!("failed to stat {}: {e}", src.display()))?;
