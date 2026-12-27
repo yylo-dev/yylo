@@ -47,6 +47,8 @@ jobs:
       should_publish: ${{ steps.meta.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Verify SemVer tag & zero-crate Cargo.toml invariants
         id: meta
@@ -99,16 +101,16 @@ jobs:
     needs: preflight
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - target_id: darwin-arm64
-            os: macos-14
+            os: macos-15
             rust_target: aarch64-apple-darwin
             run_tests: true
             ext: ''
           - target_id: darwin-x64
-            os: macos-14
+            os: macos-15
             rust_target: x86_64-apple-darwin
             run_tests: false
             ext: ''
@@ -130,6 +132,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install Rust toolchain (${{ matrix.rust_target }})
         shell: bash
@@ -139,13 +143,40 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Install musl toolchain (Linux musl targets)
+      - name: Install musl & build static SQLite3 (FTS5) for Linux musl
         if: startsWith(matrix.target_id, 'linux-')
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools libsqlite3-dev
+          sudo apt-get install -y -qq musl-tools libsqlite3-dev unzip curl
+          SQLITE_DIR="${RUNNER_TEMP}/sqlite-musl"
+          mkdir -p "${SQLITE_DIR}"
+          cd "${SQLITE_DIR}"
+          curl -fsSL https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip -o sqlite.zip
+          unzip -q -j sqlite.zip '*/sqlite3.c' '*/sqlite3.h'
+          musl-gcc -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -c sqlite3.c -o sqlite3.o
+          ar rcs libsqlite3.a sqlite3.o
+          echo "SQLITE_LIB_DIR=${SQLITE_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Build static SQLite3 (FTS5) for Windows MSVC
+        if: matrix.target_id == 'win32-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sqliteDir = Join-Path $env:RUNNER_TEMP 'sqlite-msvc'
+          New-Item -ItemType Directory -Force -Path $sqliteDir | Out-Null
+          $zipPath = Join-Path $sqliteDir 'sqlite.zip'
+          Invoke-WebRequest -Uri 'https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip' -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $sqliteDir -Force
+          $srcDir = Get-ChildItem -Directory -Path $sqliteDir | Select-Object -First 1 -ExpandProperty FullName
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /c "`"$vcvars`" && cd /d `"$srcDir`" && cl /nologo /O2 /MD /DSQLITE_ENABLE_FTS5 /DSQLITE_THREADSAFE=1 /DSQLITE_OMIT_LOAD_EXTENSION /c sqlite3.c && lib /nologo /OUT:`"$sqliteDir\sqlite3.lib`" sqlite3.obj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fwdDir = $sqliteDir -replace '\\', '/'
+          "SQLITE_LIB_DIR=$fwdDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Cache zero-crate Rust build artifacts (target/ only)
         uses: actions/cache@v4
@@ -164,14 +195,23 @@ jobs:
           set -euo pipefail
           TARGET="${{ matrix.rust_target }}"
           RUN_TESTS="${{ matrix.run_tests }}"
+          TARGET_ID="${{ matrix.target_id }}"
 
           build_crate() {
             local dir="$1"
             cd "$dir"
             if [ "$RUN_TESTS" = "true" ]; then
-              cargo test --quiet
+              if [ "$TARGET_ID" = "win32-x64" ] && [ -n "${SQLITE_LIB_DIR:-}" ]; then
+                RUSTFLAGS="-D warnings -L native=${SQLITE_LIB_DIR}" cargo test --quiet
+              else
+                cargo test --quiet
+              fi
             fi
-            cargo build --release --target "$TARGET" --quiet
+            if [ -n "${SQLITE_LIB_DIR:-}" ]; then
+              RUSTFLAGS="-D warnings -L native=${SQLITE_LIB_DIR}" cargo build --release --target "$TARGET" --quiet
+            else
+              cargo build --release --target "$TARGET" --quiet
+            fi
           }
 
           pids=""

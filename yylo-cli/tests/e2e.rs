@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
 fn bin_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_yylo"))
 }
@@ -1528,6 +1529,7 @@ fn v033_prompt_file_no_hooks_and_pi_auth_e2e() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
 fn init_real_git_repo(repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     let run_git = |args: &[&str]| {
@@ -2473,6 +2475,7 @@ fn v041_undo_sync_codex_hooks_and_prose_adversarial_e2e() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
 fn extract_json_field(json_line: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\":\"");
     let start = json_line.find(&needle)? + needle.len();

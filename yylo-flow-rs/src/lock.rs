@@ -188,6 +188,7 @@ fn make_tree_owner_writable(path: &Path) {
 }
 
 pub fn open_private_file_options() -> OpenOptions {
+    #[allow(unused_mut)]
     let mut opts = OpenOptions::new();
     #[cfg(unix)]
     opts.mode(0o600);

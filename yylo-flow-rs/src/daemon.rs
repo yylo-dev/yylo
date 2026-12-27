@@ -1,7 +1,11 @@
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,11 +59,20 @@ pub fn socket_path(ctx: &RepoContext) -> PathBuf {
     if preferred.as_os_str().len() <= MAX_UNIX_SOCK_LEN {
         return preferred;
     }
-    let uid = lock::current_euid();
-    PathBuf::from(format!(
-        "/tmp/yylo-flow-{uid}-{}/lander.sock",
-        ctx.project_hash
-    ))
+    #[cfg(unix)]
+    {
+        let uid = lock::current_euid();
+        PathBuf::from(format!(
+            "/tmp/yylo-flow-{uid}-{}/lander.sock",
+            ctx.project_hash
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir()
+            .join(format!("yylo-flow-{}", ctx.project_hash))
+            .join("lander.sock")
+    }
 }
 
 /// Non-blocking wake ping to the auto-lander daemon (`b"W"`).
@@ -67,19 +80,28 @@ pub fn socket_path(ctx: &RepoContext) -> PathBuf {
 /// Silently ignores `NotFound` / `ConnectionRefused` / `WouldBlock` so `task finish`
 /// adds negligible overhead (<0.05 ms) when no daemon is running.
 pub fn notify_daemon_nonblocking(ctx: &RepoContext) {
-    let path = socket_path(ctx);
-    let Ok(mut stream) = UnixStream::connect(&path) else {
-        return;
-    };
-    let _ = stream.set_nonblocking(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
-    let _ = stream.write_all(b"W");
+    #[cfg(unix)]
+    {
+        let path = socket_path(ctx);
+        let Ok(mut stream) = UnixStream::connect(&path) else {
+            return;
+        };
+        let _ = stream.set_nonblocking(true);
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
+        let _ = stream.write_all(b"W");
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ctx;
+    }
 }
 
+#[cfg(unix)]
 struct SocketGuard {
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl Drop for SocketGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
@@ -384,40 +406,44 @@ pub fn run_daemon(
         return Err("lander daemon is already running for this repository".to_string());
     };
 
-    let sock_path = socket_path(ctx);
-    if let Some(parent) = sock_path.parent() {
-        lock::ensure_private_dir_secure(parent)?;
-    }
-
-    if let Ok(meta) = fs::symlink_metadata(&sock_path) {
-        if !meta.file_type().is_socket() {
-            return Err(format!(
-                "refusing to remove non-socket path at {}",
-                sock_path.display()
-            ));
+    #[cfg(unix)]
+    let (listener, _sock_guard) = {
+        let sock_path = socket_path(ctx);
+        if let Some(parent) = sock_path.parent() {
+            lock::ensure_private_dir_secure(parent)?;
         }
-        if UnixStream::connect(&sock_path).is_ok() {
-            return Err(format!(
-                "lander daemon socket {} is already active",
-                sock_path.display()
-            ));
-        }
-        let _ = fs::remove_file(&sock_path);
-    }
 
-    let listener = UnixListener::bind(&sock_path).map_err(|e| {
-        format!(
-            "failed to bind lander daemon socket {}: {e}",
-            sock_path.display()
-        )
-    })?;
-    let _sock_guard = SocketGuard {
-        path: sock_path.clone(),
+        if let Ok(meta) = fs::symlink_metadata(&sock_path) {
+            if !meta.file_type().is_socket() {
+                return Err(format!(
+                    "refusing to remove non-socket path at {}",
+                    sock_path.display()
+                ));
+            }
+            if UnixStream::connect(&sock_path).is_ok() {
+                return Err(format!(
+                    "lander daemon socket {} is already active",
+                    sock_path.display()
+                ));
+            }
+            let _ = fs::remove_file(&sock_path);
+        }
+
+        let listener = UnixListener::bind(&sock_path).map_err(|e| {
+            format!(
+                "failed to bind lander daemon socket {}: {e}",
+                sock_path.display()
+            )
+        })?;
+        let sock_guard = SocketGuard {
+            path: sock_path.clone(),
+        };
+        let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600));
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("failed to configure daemon socket nonblocking: {e}"))?;
+        (listener, sock_guard)
     };
-    let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600));
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("failed to configure daemon socket nonblocking: {e}"))?;
 
     install_stop_signal_handlers();
 
@@ -430,7 +456,9 @@ pub fn run_daemon(
 
     let mut last_drain = Instant::now();
     while !DAEMON_STOP.load(Ordering::Relaxed) {
+        #[allow(unused_mut)]
         let mut woke = false;
+        #[cfg(unix)]
         loop {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -705,12 +733,19 @@ mod tests {
         let mut long_ctx = fx.ctx.clone();
         long_ctx.flow_dir = PathBuf::from(format!("/tmp/{}", "a".repeat(120)));
         let fallback = socket_path(&long_ctx);
-        let uid_prefix = format!("/tmp/yylo-flow-{}-", lock::current_euid());
-        assert!(
-            fallback.to_string_lossy().starts_with(&uid_prefix),
-            "fallback socket path must be UID-scoped: {}",
-            fallback.display()
-        );
+        #[cfg(unix)]
+        {
+            let uid_prefix = format!("/tmp/yylo-flow-{}-", lock::current_euid());
+            assert!(
+                fallback.to_string_lossy().starts_with(&uid_prefix),
+                "fallback socket path must be UID-scoped: {}",
+                fallback.display()
+            );
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(fallback.to_string_lossy().contains(&long_ctx.project_hash));
+        }
 
         // Hold daemon lock and verify second `run_daemon` fails fast instead of blocking/stealing!
         let locks_dir = fx.ctx.flow_dir.join("locks");
