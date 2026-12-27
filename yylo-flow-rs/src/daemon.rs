@@ -543,6 +543,7 @@ fn drain_daemon_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::merge::{conflict_ref, ready_ref, task_branch_name, task_worktree_path};
     use std::path::Path;
     use std::process::Command;
@@ -641,6 +642,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(50));
     }
 
+    #[cfg(unix)]
     #[test]
     fn notify_daemon_nonblocking_delivers_wake_byte() {
         let fx = setup_fixture("live-ping");

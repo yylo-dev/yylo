@@ -914,13 +914,17 @@ pack_single_target() {
         if [ "$skip_build" -eq 0 ]; then
             run_parallel_crates build-only ""
         fi
-        bin_subdir="target/release"
-    else
-        if ! command -v rustup >/dev/null 2>&1 || ! rustup target list --installed | grep -qx "$triple"; then
-            warn "Skipping cross-target $tid ($triple not installed via rustup; built natively in CI matrix)"
-            return 1
+        if [ -f "$CLI_DIR/target/${triple}/release/yylo${ext}" ]; then
+            bin_subdir="target/${triple}/release"
+        else
+            bin_subdir="target/release"
         fi
+    else
         if [ "$skip_build" -eq 0 ]; then
+            if ! command -v rustup >/dev/null 2>&1 || ! rustup target list --installed | grep -qx "$triple"; then
+                warn "Skipping cross-target $tid ($triple not installed via rustup; built natively in CI matrix)"
+                return 1
+            fi
             run_parallel_crates build-only "$triple"
         fi
         bin_subdir="target/${triple}/release"

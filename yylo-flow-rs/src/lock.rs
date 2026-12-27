@@ -267,6 +267,7 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[derive(Debug)]
 pub struct FileLock {
+    #[allow(dead_code)]
     file: File,
 }
 
