@@ -1,1 +1,0 @@
-../../../../scripts/kanban.sh

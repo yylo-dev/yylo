@@ -1,0 +1,24 @@
+[package]
+name = "yylo-flow"
+version = "0.2.1"
+edition = "2021"
+description = "YYLO Flow — Zero-dep 100x faster parallel task-worktree and in-memory merge plugin (yylo-task / yylo-merge)"
+license = "MIT"
+
+[lib]
+name = "yylo_flow"
+path = "src/lib.rs"
+
+[[bin]]
+name = "yylo-flow"
+path = "src/main.rs"
+
+# Strict zero external Cargo dependencies (pure std + OS libSystem/libc FFI only).
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

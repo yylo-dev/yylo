@@ -1,216 +1,199 @@
-# YYLO CLI
+# YYLO CLI (`yylo` / `yy`) v0.4
 
-**An open-source Agent Harness with your choice of official coding-agent backends — without vendor lock-in.**
+> Sub-1ms, **zero-dependency** native Rust multi-harness launcher, O(1) terminal-scoped session manager, zero-token Git safeguards, and Git superpowers.
 
-YYLO lets you run coding agents from the terminal or browser using **Pi**, **Antigravity**, **Claude Code**, or **Codex**. Bring your own subscription: YYLO runs each provider's **official** backend following each provider's terms and conditions. Pair it with **Workflows**, **YYLO Web**, and **YYLO Ledger** so your tasks, specs, sessions, and repeatable automation stay in a Git-native source of truth you own.
+---
 
-- **Package:** [`@yylo/cli`](https://www.npmjs.com/package/%40yylo%2Fcli)
-- **Commands:** `yylo` or `yy` (`ypl` for live Pi, `ygl` for Pi + Antigravity, `ygg` for Antigravity stdout)
-- **Source:** [yylo-dev/yylo](https://github.com/yylo-dev/yylo) · **Website:** [yylo.dev](https://yylo.dev)
+## Core Goals (A–D)
 
-## Why YYLO
+- **Goal A — Sub-1ms Native Multi-Harness Launcher:** Single static Rust binary (zero external Cargo crates, zero Python/Node boot overhead on the launch hot path) driving `pi`, `codex`, and `agy` via POSIX `execve(2)` with zero resident wrapper process.
+- **Goal B — O(1) Terminal-Scoped Session Continuity:** Instant per-terminal-pane session tracking (`YYLO_SCOPE`, `TMUX_PANE`, `WEZTERM_PANE`, `KITTY_WINDOW_ID`, `TERM_SESSION_ID`, `WT_SESSION`, `ZELLIJ_PANE_ID`, `SSH_TTY`, or direct POSIX `getppid(2)`), atomic `0o600` pointer files, 2-level hex-sharded JSONL storage, parked `@name` refs, and secret-redacted cross-harness handoff.
+- **Goal C — Zero-Token Deterministic Safeguards & `AGENTS.md` Discipline:** Config-driven `deny_paths`, `deny_commands`, `confirm_commands`, tool-output truncation receipts, native Git hooks (`pre-commit` / `pre-push`), and a single `AGENTS.md` (`<= 500` tokens) source of truth across all harnesses.
+- **Goal D — Git-Native Superpowers & Modular Rust Plugins:** Pure-filesystem worktree discovery, instant agent time-travel/undo, secret-redacted cross-machine session sync, plus Git-style plugin dispatch (`yylo-<cmd>`) to optional native Rust companions (`yylo-ledger`, `yylo-flow`).
 
-- **Choose your backend:** Switch freely between **Pi**, **Antigravity**, **Claude Code**, and **Codex** from one consistent CLI and Web interface.
-- **Bring your own subscription:** Authenticate directly with each provider's official CLI/agent runtime under your own account and their terms and conditions.
-- **Own your source of truth:** Keep tasks, wikis, decisions, and repeatable workflows in **YYLO Ledger** (`yy ledger`) and **Workflows** (`yy loop` / YAML workflows) instead of locking project context inside one vendor's tool.
-- **Terminal + Web:** Work interactively in the terminal (`ypl`, `ygl`, `yylo claude`, `yylo codex`) or manage projects and sessions in your browser with `yylo web`.
+---
 
-## Terminal preview
+## Requirements & Installation
 
-**Live interactive session** (`ypl` / `yy pi --live`):
+### Requirements
+- **Git >= 2.38** (required for zero-checkout `git merge-tree --write-tree` in `yylo-flow`; `yy doctor` warns if `< 2.38`).
+- **Rust toolchain** (edition 2021) to build from source.
+- **At least one AI harness on `$PATH`:**
+  - `pi` (`npm i -g @mariozechner/pi-coding-agent`) + **Node.js >= 20** (for Pi & JS extensions)
+  - `codex` (`npm i -g @openai/codex`)
+  - `agy` (Antigravity CLI)
+- **Optional native Rust companion plugins:**
+  - `yylo-ledger` (`yy ledger` / `yy kanban` / `yy wiki` / `yl`)
+  - `yylo-flow` (`yy task` / `yy merge` / `yy flow`) for parallel isolated task worktrees.
 
-![yylo live terminal session](assets/yylo-tui-live-session.png)
+### Build & Install Standalone Binaries
+```bash
+# Build release binary and install multi-call symlinks into ./bin/
+# (automatically links sibling native yylo-ledger & yylo-flow when present)
+bash scripts/install-standalone-bins.sh
 
-**Execution summary** (iterations, tool calls, cost, and session IDs):
+# Verify dependencies, harnesses, plugins, hooks, and rules
+./bin/yy doctor --deps
+./bin/yy doctor
+```
 
-![yylo execution summary](assets/yylo-execution-summary.png)
+---
 
-## Quick start
+## New-Folder Onboarding (`yy init`)
 
-**Prerequisites:** Node.js 20.10+, npm, and Git.
+YYLO supports two clean setup modes when initializing a repository:
+
+| Mode | Command | What it creates | Best for |
+| :--- | :--- | :--- | :--- |
+| **`simple`** (default) | `yy init --mode simple` | `.yylo/config.toml` + concise `<= 200`-token `AGENTS.md` | Everyday single-repo coding with `pi` / `codex` / `agy` |
+| **`advanced`** (alias: `controller`) | `yy init --mode advanced` (or `--mode controller`) | `.yylo/config.toml` + `AGENTS.md` + ready-to-edit `.yylo/flow.toml` | Multi-agent parallel task worktrees, lockfile hydration & deterministic merge checks |
+
+- **Interactive prompt on TTY:** Running bare `yy init` in an interactive terminal presents a quick 2-option selector (`[1] simple (default) / [2] advanced`). In non-TTY scripts/CI it immediately defaults to `simple` without blocking.
+- **Project auto-detection:** Detects `Cargo.toml`, `package.json` (`pnpm`/`yarn`/`npm`), `pyproject.toml`/`requirements.txt`, or `go.mod` to prefill sensible build/test commands in `AGENTS.md` and commented `[[hydrate]]` / `[[check]]` templates in `.yylo/flow.toml`.
+- **Optional Git safeguard hooks:** Pass `--git-hooks` to install `pre-commit` and `pre-push` hooks immediately:
+  ```bash
+  yy init --mode advanced --git-hooks
+  ```
+- **Automatic dependency readiness summary:** Every `yy init` checks Git (`>= 2.38`), harnesses, and (in `advanced` mode) `yylo-ledger` / `yylo-flow`, printing exact install commands for anything missing.
+
+---
+
+## Multi-Call Shortcuts
+
+All shortcuts are symlinks to the single `yylo` binary (plus `yl` for `yylo-ledger`). Side-by-side `*3` aliases (`yy3`, `ypl3`, `ygg3`, `ygl3`, `ycd3`) let v3 coexist cleanly with v2 on `$PATH`.
+
+| Shortcut | Equivalent | Behavior |
+| :--- | :--- | :--- |
+| `yy` / `yylo` | Default harness | Launches `.yylo/config.toml` default harness or runs core subcommands / plugins |
+| `ypl [args...]` | `yy -s pi --live` | Launches **Pi** live interactive |
+| `ygg [args...]` | `yy -s agy --live` | Launches **Antigravity (`agy`)** live interactive |
+| `ygl [args...]` | `yy -s agy --pi-ui --live` | Launches **Antigravity** inside the **Pi UI** |
+| `ycd [args...]` | `yy -s codex --live` | Launches **Codex** live interactive |
+| `yl [args...]` | `yylo-ledger` | Direct native Rust YYLO Ledger shortcut |
+
+Shortcut surfaces (`ypl`, `ygg`, `ygl`, `ycd`) never hijack natural-language prompts (e.g. `ypl where is the bug` launches Pi with that prompt instead of running `yy where`), while still supporting `cc`, `fork`, `@<name>`, `-m`, `-p`, `-pp`, `--no-hooks`, and `--`.
+
+---
+
+## Session Continuity, Forking, Cross-Harness Handoff & `@name` Sync
 
 ```bash
-npm install --global '@yylo/cli@latest'
-yy --version
+# Continue the active session in the current terminal pane
+yy cc
+ypl cc -m :max
+
+# Park or resume a named session across terminals
+yy @auth -s pi -m :smart
+yy cc @auth
+
+# Fork current session into a new parked branch (without mutating parent ref)
+yy fork @experiment
+
+# Switch harnesses mid-task with automatic O(1) secret-redacted handoff + Git ground truth
+yy cc @auth -s codex "finish the token refresh tests"
+
+# Inspect active scope & parked refs
+yy ls
+yy info
+yy where
+
+# Persist project default harness / portable model tier (:fast, :smart, :max, :sonnet, :opus)
+yy use codex -m :smart
+
+# Direct Pi credential management (zero session/history writes)
+yy auth check
+yy pi auth login
 ```
 
-Run an agent in any repository (after signing in with your chosen official backend):
+---
+
+## The 8 Git Superpowers
+
+1. **Zero-Subprocess Git & Worktree Discovery (`src/git.rs`)**
+   Walks ancestors purely via filesystem syscalls, resolves `.git` files (`gitdir:` + `commondir`) for linked worktrees and submodules, and isolates per-worktree state namespaces with 0ms subprocess overhead.
+
+2. **Parallel Isolated Task Worktrees (`yylo-flow`: `yy task` / `yy merge`)**
+   Configured via `.yylo/flow.toml` (`yy init --mode advanced`), isolates each task in its own worktree with deterministic lockfile hydration and content-addressed check receipts.
+
+3. **Zero-Checkout Conflict-Free Merge Verification (`git merge-tree --write-tree`)**
+   Uses Git `>= 2.38` in-memory 3-way tree merging inside `yylo-flow` to validate merges before touching the target checkout. Run `yy doctor --deps` to verify your Git version.
+
+4. **Instant Agent Time-Travel / Undo (`yy checkpoint`, `yy undo`, `yy diff`)**
+   Snapshots your dirty working tree via `git stash create` into Git's object DB — **never modifying `HEAD`, the index, or `git stash list`** — and pins it at `refs/yylo/checkpoints/<scope>/<unix_ts>`:
+   ```bash
+   yy checkpoint --label "before refactor"   # or --json
+   yy diff --stat                            # diff against latest checkpoint (or HEAD)
+   yy undo --list                            # list scope checkpoints newest-first
+   yy undo                                   # dry-run preview (git diff --stat HEAD <ckpt>)
+   yy undo --apply                           # restore checkpoint working tree (HEAD untouched)
+   yy undo --apply --ref <ts_or_ref>         # restore a specific checkpoint
+   ```
+
+5. **Cross-Machine Parked Session Sync (`yy sync push` / `yy sync pull`)**
+   Stores a compact (`<= 4 KiB`), **secret-redacted** snapshot of a parked `@<name>` session as an orphan Git commit under `refs/yylo/sessions/<name>`. Network operations are strictly opt-in (`--push` / `--fetch`):
+   ```bash
+   # Machine A: export redacted session snapshot to local Git ref (and optionally push)
+   yy sync push @auth
+   yy sync push @auth --push --remote origin
+
+   # Machine B: fetch and hydrate 0600 local handoff file + refs/auth
+   yy sync pull @auth --fetch --remote origin
+   yy cc @auth
+   ```
+
+6. **Native Git Hooks as Zero-Token Deterministic Safeguards (`yy hook`)**
+   Enforces `.yylo/config.toml` safeguards locally at Git commit/push time with **0 prompt tokens**:
+   ```bash
+   yy hook install               # installs pre-commit & pre-push under <git_common_dir>/hooks/
+   yy hook install --force       # overwrite existing non-YYLO custom hooks
+   ```
+   - `pre-commit`: Blocks staged paths matching `safeguards.deny_paths` (`.env`, `.env.*`, `*.pem`, `*.key`, ...) and scans staged added lines for leaked secrets (`sk-...`, `ghp_...`, `AKIA...`, JWTs, PEM private keys, `Bearer`, `password=...`, URL credentials).
+   - `pre-push`: Blocks force-pushes (`git push --force`), protected branch deletions (`main`/`master`), and denied push targets per `safeguards.deny_commands`.
+   - Existing non-YYLO hooks (without `# yylo-managed-hook`) are **never** overwritten unless `--force` is passed.
+
+7. **Git-Native Ledger & Wiki (`yylo-ledger`)**
+   `yy ledger`, `yy kanban`, `yy wiki --path`, and `yy wiki <subcmd>` integrate directly with `<git_common_dir>/yylo-ledger` (and honor `.juno_task/wiki` / `.yylo/wiki` precedence).
+
+8. **Ground-Truth Repo State in Cross-Harness Handoff + Git-Style Plugin Dispatch**
+   - When switching harnesses (`yy cc -s <other>`), `collect_git_ground_truth` injects a bounded (`<= 5` lines / `<= 350` bytes) `git status --short` + `git diff --stat` snapshot so the next harness immediately sees exact repo state.
+   - Any executable `yylo-<cmd>` on `$PATH` (or sibling `bin/`) is dispatched cleanly via `yy <cmd> [args...]`.
+
+---
+
+## Safeguards & `AGENTS.md` <= 500-Token Discipline
+
+Configured in `.yylo/config.toml` (merged with `~/.config/yylo/config.toml`):
+```toml
+[defaults]
+harness = "pi"
+
+[safeguards]
+deny_paths = [".env", ".env.*", "*.pem", "*.key"]
+deny_commands = ["rm -rf /", "git push --force", "npm publish"]
+confirm_commands = ["git push", "git reset --hard"]
+max_tool_output_bytes = 12288
+rules_max_tokens = 500
+```
+- `yy doctor` checks `AGENTS.md` size against `rules_max_tokens` (`bytes / 4`) and flags competing duplicate rule files (`CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.yylo/rules.md`) unless they are symlinks to `AGENTS.md`.
+- Pass `--no-hooks` on any launch to bypass `yylo-pi-sync.mjs` and safeguard env injection for debugging.
+
+---
+
+## Switching Between v2 and v3 (`yylo-switch`)
+
+Keep legacy Node/Python v2 `yy` intact while testing or adopting native Rust v3:
 
 ```bash
-# Interactive Pi session
-ypl 'Summarize this repository'
+# Check active version & PATH shadowing
+./scripts/yylo-switch status
 
-# Antigravity (interactive Pi UI or stdout)
-ygl 'Explain the test suite'
-ygg 'List the main modules'
+# Switch current shell session only
+eval "$(./scripts/yylo-switch v3)"
+eval "$(./scripts/yylo-switch v2)"
 
-# Claude Code or Codex
-yylo claude 'Review the recent git diff'
-yylo codex 'Write unit tests for src/utils.ts'
+# Toggle ~/.local/bin symlinks globally (backs up prior links safely)
+./scripts/yylo-switch global rust
+./scripts/yylo-switch global v2
 ```
 
-Launch the local Web UI for browser chat, named projects, and saved sessions:
-
-```bash
-yylo web enable
-yylo web --help
-```
-
-Initialize a project workspace (Simple mode keeps code and Ledger in one checkout):
-
-```bash
-mkdir yylo-demo && cd yylo-demo
-git init
-yy init --mode simple
-yy --help
-```
-
-## Supported backends (Bring Your Own Subscription)
-
-YYLO delegates execution to each provider's official backend CLI/runtime. Install and sign in with the official tool for the backend(s) you use:
-
-| Backend | Command / Shortcut | Notes |
-| --- | --- | --- |
-| **Pi** | `yy pi`, `ypl` (`yy pi --live`) | Multi-provider coding agent (`@mariozechner/pi-coding-agent`); supports session branching (`yy clone`, `yy branches`, `yy switch`). |
-| **Antigravity** | `yylo antigravity`, `ygl`, `ygg` | Runs over official Antigravity ACP (`agy acp --login`). Use `ygl` for interactive Pi UI or `ygg` for clean stdout piping. |
-| **Claude Code** | `yylo claude` | Runs your installed official Claude Code CLI with your subscription/auth. |
-| **Codex** | `yylo codex` | Runs your installed official Codex CLI with your subscription/auth. |
-
-For shell-safe prompts with backticks or `$()`, pass a file or stdin:
-
-```bash
-yy pi --prompt-file prompt.md
-printf '%s\n' 'Explain the build' | yylo antigravity
-```
-
-## Web UI
-
-`yylo web` serves a local browser interface over your projects, native Pi and Antigravity ACP chats, voice input, and persistent tmux sessions. See [Web UI documentation](docs/web.md) for setup, authentication, and configuration.
-
-## Workflows and loops
-
-Chain multiple backends and shell checks in repeatable loops. `-n/--iterations` bounds the outer loop, while `-i/--max-iterations` bounds iterations inside a single agent invocation.
-
-**Inline loop:**
-
-```bash
-yylo loop -n 5 \
-  --step 'yy pi "Implement the next increment"' \
-  --step 'yy cc "Inspect and improve your work"' \
-  --step 'npm test'
-```
-
-**Reusable YAML workflow (`flow.yaml`):**
-
-```yaml
-iterations: 5
-continuity: iteration
-on_error: continue
-steps:
-  - run: yy pi "Implement the next increment"
-  - run: yy cc "Inspect and improve your work"
-  - run: npm test
-```
-
-```bash
-yylo loop --workflow flow.yaml
-```
-
-Each step receives one-based loop metadata via `YYLO_LOOP_ID`, `YYLO_ITERATION`, `YYLO_ITERATION_COUNT`, `YYLO_STEP`, and `YYLO_STEP_COUNT`.
-
-For structured, receipt-backed multi-step pipelines with recovery, use the managed Workflow Runner (`.juno_task/scripts/workflow_runner.sh`).
-
-## Ledger source of truth
-
-[YYLO Ledger](https://github.com/yylo-dev/yylo-ledger) is an independent Git-native store for tasks, wikis, workflows, and artifacts. `yy ledger` delegates directly to your installed `yylo-ledger` CLI:
-
-```bash
-yy ledger create --title "Add rate limiting" --body "Enforce per-IP limits on /api" --status todo
-yy ledger list --status todo --format table
-yy ledger get TASK_ID
-```
-
-Reference any Ledger Record inside a prompt using `##ID`, `##slug`, or `##{slug}` — YYLO hydrates bounded context automatically without tying your project history to a single model vendor.
-
-## Models and shortcuts
-
-Run `yy pi --help` (or `yylo <backend> --help`) to inspect built-in model shortcuts. Common Pi shortcuts include:
-
-| Shortcut | Resolved model |
-| --- | --- |
-| `:gpt`, `:astra` | `openai-codex/gpt-6.2-astra` (Pi default) |
-| `:sol` | `openai-codex/gpt-6.2-sol` |
-| `:luna` | `openai-codex/gpt-6-luna` |
-| `:terra`, `:mini` | `openai-codex/gpt-6.1-terra` |
-| `:sonnet` | `anthropic/claude-sonnet-4-6` |
-| `:opus` | `anthropic/claude-opus-4-6` |
-| `:neon` | `google-ai-ultra/gemini-4-neon` |
-| `:carbon` | `google-ai-ultra/gemini-4-carbon` |
-| `:hydro` | `google-ai-ultra/gemini-4-hydrogen` |
-
-Set a per-project default or define custom aliases in `.juno_task/config.json`:
-
-```bash
-yy pi set-default-model :sol
-```
-
-## Workspace modes and task lifecycle
-
-- **Simple mode** (`yy init --mode simple`): Code and Ledger live in one checkout. Ideal for solo developers and quick adoption. See [Simple and Advanced workspaces](docs/simple-workspaces.md).
-- **Advanced mode** (`yy init --mode advanced`): Separates a metadata controller from isolated task worktrees and deterministic native Git merging:
-
-```bash
-yy task start TASK_ID
-# Implement, test, and commit in the returned worktree
-yy task finish TASK_ID --lease-token <token>
-yy merge land TASK_ID
-```
-
-See [Controller generation upgrades](docs/controller-generation-upgrades.md), [Consumer upgrades](docs/consumer-upgrades.md), and [Machine output contract](docs/machine-output.md) for operator details.
-
-## Companion packages and skills
-
-YYLO CLI delegates to independently versioned companion packages:
-
-```bash
-# Pin exact CLI version
-npm install -g @yylo/cli@0.2.21
-
-# YYLO Ledger (exact Ledger compatibility policy `0.4.2`)
-python3 -m pip install 'yylo-ledger==0.4.2'
-
-# YYLO Benchmark
-npm install --global '@yylo/benchmark@0.2.1'
-
-# Agent skills (yylo-dev/yylo-skills, compatible with skills `^2.1.2`)
-yy skills install
-yy skills status
-```
-
-## Shell completion and help
-
-```bash
-yy completion install
-yy --help
-yy help
-```
-
-## Development
-
-```bash
-git clone https://github.com/yylo-dev/yylo.git
-cd yylo
-npm ci
-npm test
-npm run typecheck
-npm run build
-```
-
-## Links
-
-- **npm:** [@yylo/cli](https://www.npmjs.com/package/%40yylo%2Fcli)
-- **GitHub:** [yylo-dev/yylo](https://github.com/yylo-dev/yylo)
-- **Ledger:** [yylo-dev/yylo-ledger](https://github.com/yylo-dev/yylo-ledger) · [PyPI](https://pypi.org/project/yylo-ledger/)
-- **Benchmark:** [yylo-dev/yylo-benchmark](https://github.com/yylo-dev/yylo-benchmark)
-- **Skills:** [yylo-dev/yylo-skills](https://github.com/yylo-dev/yylo-skills)
-- **License:** MIT
+For quick command reference anytime, run `yy --help` or `yy help <init|undo|sync|hook|flow|auth|wiki|use|doctor>`.

@@ -1,0 +1,323 @@
+#!/usr/bin/env bash
+# yylo-switch — Instantly switch between YYLO Rust (v0.3 + ledger-v1) and legacy v2 (0.2.x + Python ledger)
+#
+# Per-shell usage (only affects the current terminal tab; safe for other running v2 projects):
+#   eval "$(yylo-switch rust)"     # or: eval "$(yylo-switch v3)"
+#   eval "$(yylo-switch v2)"       # or: eval "$(yylo-switch legacy)"
+#   yylo-switch status
+#
+# Optional 1-line shell helper for ~/.zshrc (adds `yylo-use rust|v2|status`):
+#   eval "$(yylo-switch init)"
+#
+# Global machine-wide toggle (reversible cleanly via `yylo-switch global v2`):
+#   yylo-switch global rust
+#   yylo-switch global v2
+
+set -euo pipefail
+
+# Preserve caller PATH (may be empty or unset) while ensuring core utilities remain reachable internally.
+ORIG_PATH="${PATH:-}"
+if [ -z "$ORIG_PATH" ]; then
+    export PATH="/usr/bin:/bin"
+fi
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+while [ -L "$SCRIPT_PATH" ]; do
+    LINK_TARGET="$(readlink "$SCRIPT_PATH")"
+    if [[ "$LINK_TARGET" == /* ]]; then
+        SCRIPT_PATH="$LINK_TARGET"
+    else
+        SCRIPT_DIR_TMP="${SCRIPT_PATH%/*}"
+        [ "$SCRIPT_DIR_TMP" = "$SCRIPT_PATH" ] && SCRIPT_DIR_TMP="."
+        LINK_DIR_TMP="${LINK_TARGET%/*}"
+        [ "$LINK_DIR_TMP" = "$LINK_TARGET" ] && LINK_DIR_TMP="."
+        SCRIPT_PATH="$(cd "$SCRIPT_DIR_TMP" && cd "$LINK_DIR_TMP" && pwd)/${LINK_TARGET##*/}"
+    fi
+done
+SCRIPT_DIR_RAW="${SCRIPT_PATH%/*}"
+[ "$SCRIPT_DIR_RAW" = "$SCRIPT_PATH" ] && SCRIPT_DIR_RAW="."
+SCRIPT_DIR="$(cd "$SCRIPT_DIR_RAW" && pwd)"
+normalize_dir() {
+    local d="${1-}"
+    while [ "${#d}" -gt 1 ] && [[ "$d" == */ ]]; do
+        d="${d%/}"
+    done
+    printf '%s' "$d"
+}
+
+canon_dir() {
+    local d
+    d="$(normalize_dir "${1-}")"
+    if [ -d "$d" ]; then
+        (cd "$d" 2>/dev/null && pwd -P) || printf '%s' "$d"
+    else
+        printf '%s' "$d"
+    fi
+}
+
+V3_BIN_DIR="$(normalize_dir "${YYLO_V3_BIN_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)/bin}")"
+LEDGER_V1_BIN_DIR="$(normalize_dir "${YYLO_LEDGER_V1_BIN_DIR:-$(cd "$SCRIPT_DIR/../../.." && pwd)/ledger-v1/yylo-ledger-rs/bin}")"
+LOCAL_BIN="$(normalize_dir "${YYLO_LOCAL_BIN:-$HOME/.local/bin}")"
+PY_LEDGER_BACKUP="$LOCAL_BIN/.yylo-ledger.v2-python.bak"
+GLOBAL_MARKER="$LOCAL_BIN/.yylo-switch-mode"
+
+shell_quote() {
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+strip_v3_from_path() {
+    local p="${1-}" out="" entry norm
+    if [ -z "$p" ]; then
+        printf ''
+        return 0
+    fi
+    local -a entries=()
+    IFS=':' read -r -a entries <<< "$p"
+    if [ "${#entries[@]}" -eq 0 ]; then
+        printf ''
+        return 0
+    fi
+    for entry in "${entries[@]}"; do
+        [ -n "$entry" ] || continue
+        norm="$(normalize_dir "$entry")"
+        [ "$norm" = "$V3_BIN_DIR" ] && continue
+        [ "$norm" = "$LEDGER_V1_BIN_DIR" ] && continue
+        out="${out:+$out:}$entry"
+    done
+    printf '%s' "$out"
+}
+
+emit_shell_switch() {
+    local mode="$1"
+    local clean_path new_path
+    clean_path="$(strip_v3_from_path "$ORIG_PATH")"
+    case "$mode" in
+        rust|v3)
+            if [ ! -f "$V3_BIN_DIR/yy" ] || [ ! -x "$V3_BIN_DIR/yy" ]; then
+                printf 'echo %s >&2; false\n' "$(shell_quote "yylo-switch: Rust v0.3 binary not found at $V3_BIN_DIR/yy")"
+                return 1
+            fi
+            new_path="${V3_BIN_DIR}${clean_path:+:$clean_path}"
+            printf 'export PATH=%s\n' "$(shell_quote "$new_path")"
+            printf 'unset YYLO_LEDGER_BIN\n'
+            printf 'hash -r 2>/dev/null || rehash 2>/dev/null || true\n'
+            printf 'echo "YYLO shell mode -> rust (v0.3 + native yylo-ledger)" >&2\n'
+            ;;
+        v2|legacy)
+            printf 'export PATH=%s\n' "$(shell_quote "$clean_path")"
+            printf 'unset YYLO_LEDGER_BIN\n'
+            printf 'hash -r 2>/dev/null || rehash 2>/dev/null || true\n'
+            printf 'echo "YYLO shell mode -> v2 (legacy @yylo/cli + Python yylo-ledger)" >&2\n'
+            ;;
+    esac
+}
+
+cmd_init() {
+    cat <<'EOF'
+yylo-use() {
+    case "${1:-status}" in
+        rust|v3|v2|legacy)
+            eval "$(yylo-switch "$1")"
+            ;;
+        *)
+            yylo-switch "$@"
+            ;;
+    esac
+}
+EOF
+}
+
+cmd_status() {
+    local yy_path ypl_path ygg_path ygl_path ycd_path ledger_path yy_ver ledger_ver raw_ver mode="v2 (legacy)"
+    yy_path="$(PATH="$ORIG_PATH" command -v yy 2>/dev/null || echo 'not found')"
+    ypl_path="$(PATH="$ORIG_PATH" command -v ypl 2>/dev/null || echo 'not found')"
+    ygg_path="$(PATH="$ORIG_PATH" command -v ygg 2>/dev/null || echo 'not found')"
+    ygl_path="$(PATH="$ORIG_PATH" command -v ygl 2>/dev/null || echo 'not found')"
+    ycd_path="$(PATH="$ORIG_PATH" command -v ycd 2>/dev/null || echo 'not found')"
+    ledger_path="$(PATH="$ORIG_PATH" command -v yylo-ledger 2>/dev/null || echo 'not found')"
+
+    if [ "$yy_path" != "not found" ] && [ -f "$yy_path" ] && [ -x "$yy_path" ]; then
+        raw_ver="$("$yy_path" --version 2>/dev/null || true)"
+        yy_ver="${raw_ver%%$'\n'*}"
+        [ -n "$yy_ver" ] || yy_ver="unknown"
+    else
+        yy_ver="missing"
+    fi
+    if [ "$ledger_path" != "not found" ] && [ -f "$ledger_path" ] && [ -x "$ledger_path" ]; then
+        raw_ver="$("$ledger_path" --version 2>/dev/null || true)"
+        ledger_ver="${raw_ver%%$'\n'*}"
+        [ -n "$ledger_ver" ] || ledger_ver="unknown"
+    else
+        ledger_ver="missing"
+    fi
+
+    if [ "$yy_ver" = "missing" ]; then
+        mode="none (yy not found on PATH)"
+    elif [[ "$yy_ver" == yylo\ * ]]; then
+        mode="rust ($yy_ver)"
+    fi
+
+    local global_state="v2 (default)"
+    if [ -f "$GLOBAL_MARKER" ]; then
+        global_state="$(cat "$GLOBAL_MARKER")"
+    fi
+
+    echo "YYLO active shell mode: $mode"
+    echo "YYLO global mode:       $global_state"
+    echo "  yy:          $yy_ver  ($yy_path)"
+    echo "  ypl:         $ypl_path"
+    echo "  ygg:         $ygg_path"
+    echo "  ygl:         $ygl_path"
+    echo "  ycd:         $ycd_path"
+    echo "  yylo-ledger: $ledger_ver  ($ledger_path)"
+    echo "  v3 bin dir:  $V3_BIN_DIR"
+}
+
+warn_if_local_bin_shadowed() {
+    local resolved_yy
+    resolved_yy="$(PATH="$ORIG_PATH" command -v yy 2>/dev/null || true)"
+    if [ -z "$resolved_yy" ]; then
+        echo "Warning: $LOCAL_BIN is not on your PATH. Add: export PATH=\"$LOCAL_BIN:\$PATH\"" >&2
+        return 0
+    fi
+    local resolved_dir canon_resolved canon_local
+    resolved_dir="${resolved_yy%/*}"
+    canon_resolved="$(canon_dir "$resolved_dir")"
+    canon_local="$(canon_dir "$LOCAL_BIN")"
+    if [ "$canon_resolved" != "$canon_local" ]; then
+        echo "Warning: '$resolved_yy' precedes '$LOCAL_BIN/yy' on PATH (e.g. nvm/homebrew)." >&2
+        echo "  To make global rust take precedence, put '$LOCAL_BIN' ahead in PATH:" >&2
+        echo "  export PATH=\"$LOCAL_BIN:\$PATH\"" >&2
+    fi
+}
+
+cmd_global() {
+    local target="${1:-}"
+    mkdir -p "$LOCAL_BIN"
+    case "$target" in
+        rust|v3)
+            if [ ! -f "$V3_BIN_DIR/yy" ] || [ ! -x "$V3_BIN_DIR/yy" ]; then
+                echo "yylo-switch: Rust v0.3 binary not found at $V3_BIN_DIR/yy" >&2
+                exit 1
+            fi
+            for name in yy yylo ypl ygg ygl ycd yy3 ypl3 ygg3 ygl3 ycd3; do
+                if [ -f "$V3_BIN_DIR/$name" ] && [ -x "$V3_BIN_DIR/$name" ]; then
+                    ln -sf "$V3_BIN_DIR/$name" "$LOCAL_BIN/$name"
+                fi
+            done
+            if [ -f "$V3_BIN_DIR/yylo-ledger" ] && [ -x "$V3_BIN_DIR/yylo-ledger" ]; then
+                # Preserve existing non-Rust (Python pipx) yylo-ledger once; never clobber backup or
+                # back up an already-switched Rust symlink when running `global rust` again or from another worktree.
+                if [ -e "$LOCAL_BIN/yylo-ledger" ] || [ -L "$LOCAL_BIN/yylo-ledger" ]; then
+                    local cur_target
+                    cur_target="$(readlink "$LOCAL_BIN/yylo-ledger" 2>/dev/null || true)"
+                    if [[ ! -f "$GLOBAL_MARKER" && "$cur_target" != *"/yylo-ledger-rs/"* && "$cur_target" != *"/yylo-cli/"* && "$cur_target" != "$V3_BIN_DIR/"* && ! -e "$PY_LEDGER_BACKUP" && ! -L "$PY_LEDGER_BACKUP" ]]; then
+                        mv "$LOCAL_BIN/yylo-ledger" "$PY_LEDGER_BACKUP"
+                    fi
+                fi
+                for lname in yylo-ledger yylo-ledger-v1 yl yl1; do
+                    if [ -f "$V3_BIN_DIR/$lname" ] && [ -x "$V3_BIN_DIR/$lname" ]; then
+                        ln -sf "$V3_BIN_DIR/$lname" "$LOCAL_BIN/$lname"
+                    fi
+                done
+            fi
+            for fname in yylo-flow yylo-task yylo-merge; do
+                if [ -f "$V3_BIN_DIR/$fname" ] && [ -x "$V3_BIN_DIR/$fname" ]; then
+                    ln -sf "$V3_BIN_DIR/$fname" "$LOCAL_BIN/$fname"
+                fi
+            done
+            printf 'rust (v0.3)\n' > "$GLOBAL_MARKER"
+            echo "Global default switched -> rust (v0.3 + native yylo-ledger) in $LOCAL_BIN"
+            echo "Run 'hash -r' (or open a new terminal). Switch back anytime with: yylo-switch global v2"
+            warn_if_local_bin_shadowed
+            ;;
+        v2|legacy)
+            for name in yy yylo ypl ygg ygl ycd yl; do
+                if [ -L "$LOCAL_BIN/$name" ]; then
+                    local t
+                    t="$(readlink "$LOCAL_BIN/$name" || true)"
+                    if [[ "$t" == "$V3_BIN_DIR/"* || "$t" == *"/yylo-cli/"* || "$t" == *"/yylo-ledger-rs/"* ]]; then
+                        rm -f "$LOCAL_BIN/$name"
+                    fi
+                fi
+            done
+            if [ -L "$PY_LEDGER_BACKUP" ] || [ -e "$PY_LEDGER_BACKUP" ]; then
+                mv -f "$PY_LEDGER_BACKUP" "$LOCAL_BIN/yylo-ledger"
+            elif [ -L "$LOCAL_BIN/yylo-ledger" ]; then
+                local lt
+                lt="$(readlink "$LOCAL_BIN/yylo-ledger" || true)"
+                if [[ "$lt" == "$V3_BIN_DIR/"* || "$lt" == *"/yylo-cli/"* || "$lt" == *"/yylo-ledger-rs/"* ]]; then
+                    rm -f "$LOCAL_BIN/yylo-ledger"
+                fi
+            fi
+            rm -f "$GLOBAL_MARKER"
+            echo "Global default restored -> v2 (legacy @yylo/cli + Python yylo-ledger)."
+            echo "Run 'hash -r' (or open a new terminal). Side-by-side yy3/ypl3/ygg3/ygl3/yl1 remain usable if installed."
+            ;;
+        *)
+            echo "Usage: yylo-switch global <rust|v3|v2|legacy>" >&2
+            exit 2
+            ;;
+    esac
+}
+
+cmd_install_side_by_side() {
+    mkdir -p "$LOCAL_BIN"
+    for name in yy3 ypl3 ygg3 ygl3 ycd3; do
+        if [ -f "$V3_BIN_DIR/$name" ] && [ -x "$V3_BIN_DIR/$name" ]; then
+            ln -sf "$V3_BIN_DIR/$name" "$LOCAL_BIN/$name"
+        fi
+    done
+    for lname in yl1 yylo-ledger-v1 yylo-flow yylo-task yylo-merge; do
+        if [ -f "$V3_BIN_DIR/$lname" ] && [ -x "$V3_BIN_DIR/$lname" ]; then
+            ln -sf "$V3_BIN_DIR/$lname" "$LOCAL_BIN/$lname"
+        fi
+    done
+    echo "Installed non-conflicting side-by-side shortcuts in $LOCAL_BIN: yy3, ypl3, ygg3, ygl3, ycd3, yl1, yylo-ledger-v1, yylo-flow, yylo-task, yylo-merge"
+    echo "Your v2 yy/ypl/ygg/ygl/yylo-ledger remain 100% untouched."
+}
+
+case "${1:-status}" in
+    rust|v3)
+        emit_shell_switch rust
+        ;;
+    v2|legacy)
+        emit_shell_switch v2
+        ;;
+    status)
+        cmd_status
+        ;;
+    init|shell-init)
+        cmd_init
+        ;;
+    global)
+        cmd_global "${2:-}"
+        ;;
+    side-by-side|install-side-by-side)
+        cmd_install_side_by_side
+        ;;
+    -h|--help|help)
+        cat <<'EOF'
+yylo-switch — Switch cleanly between YYLO Rust (v0.3 + ledger-v1) and legacy v2 (0.2.x)
+
+Per-shell switching (affects ONLY the current terminal tab):
+  eval "$(yylo-switch rust)"        Switch this shell to Rust v0.3 + Rust yylo-ledger
+  eval "$(yylo-switch v2)"          Switch this shell back to v2 0.2.x + Python yylo-ledger
+  yylo-switch status                Show active yy / ypl / ygg / ygl / ycd / yylo-ledger versions
+
+Convenient zsh/bash function (add once to ~/.zshrc):
+  eval "$(yylo-switch init)"        Defines `yylo-use rust | v2 | status`
+
+Side-by-side shortcuts (keep v2 default, add yy3/ypl3/ygg3/ygl3/ycd3/yl1):
+  yylo-switch side-by-side
+
+Global default switching (reversible, preserves Python yylo-ledger symlink):
+  yylo-switch global rust           Make Rust v0.3 + Rust ledger default in ~/.local/bin
+  yylo-switch global v2             Restore v2 0.2.x + Python ledger as default
+EOF
+        ;;
+    *)
+        echo "yylo-switch: unknown command '$1' (run 'yylo-switch --help')" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,317 @@
+name: YYLO v3 Release & Publish
+
+# Single declarative release workflow for YYLO v3 (yylo + yylo-ledger + yylo-flow).
+# Triggered automatically on SemVer tag push (v*), with zero long-lived npm/PyPI tokens:
+#   - 5-target parallel native Rust matrix (~10-20s per target; zero external Cargo crates!)
+#   - 1 parallel publish job: GitHub Release + SLSA build provenance + npm OIDC Trusted Publishing.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run full 5-target build + pack + verify without publishing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write        # Create GitHub Release & upload tarballs/checksums/install.sh
+  id-token: write        # npm OIDC Trusted Publishing + GitHub artifact provenance attestations
+  attestations: write    # actions/attest-build-provenance
+
+concurrency:
+  group: yylo-v3-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: '-D warnings'
+  # Override these in monorepo vs multi-checkout layouts as needed:
+  YYLO_CLI_DIR: ${{ github.workspace }}/yylo-cli
+  YYLO_LEDGER_DIR: ${{ github.workspace }}/yylo-ledger-rs
+  YYLO_FLOW_DIR: ${{ github.workspace }}/yylo-flow-rs
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: Sub-5s Preflight (Tag <-> Cargo.toml binding + zero-crate invariant)
+  # ---------------------------------------------------------------------------
+  preflight:
+    name: Preflight & Zero-Crate Gate
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify SemVer tag & zero-crate Cargo.toml invariants
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI_VER="$(awk '/^\[package\]/{p=1;next}/^\[/{p=0}p&&/^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/,"");print;exit}' "${YYLO_CLI_DIR}/Cargo.toml")"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            TAG_VER="${TAG#v}"
+            if [ "${TAG_VER}" != "${CLI_VER}" ]; then
+              echo "::error::Tag ${TAG} does not match yylo-cli Cargo.toml version ${CLI_VER}"
+              exit 1
+            fi
+            SHOULD_PUBLISH="true"
+          else
+            TAG="v${CLI_VER}"
+            SHOULD_PUBLISH="false"
+            if [ "${{ inputs.dry_run }}" = "false" ]; then
+              SHOULD_PUBLISH="true"
+            fi
+          fi
+
+          # Enforce strict zero external Cargo dependencies across all 3 crates
+          for dir in "${YYLO_CLI_DIR}" "${YYLO_LEDGER_DIR}" "${YYLO_FLOW_DIR}"; do
+            [ -f "${dir}/Cargo.toml" ] || continue
+            deps="$(awk '/^\[(dev-|build-)?dependencies\]/{d=1;next}/^\[/{d=0}d{sub(/#.*$/,"");gsub(/^[[:space:]]+|[[:space:]]+$/,"");if(length)print}' "${dir}/Cargo.toml")"
+            if [ -n "${deps}" ]; then
+              echo "::error::Zero-crate invariant violated in ${dir}/Cargo.toml: ${deps}"
+              exit 1
+            fi
+          done
+
+          IS_PRE="false"
+          case "${CLI_VER}" in *-*) IS_PRE="true" ;; esac
+
+          {
+            echo "version=${CLI_VER}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRE}"
+            echo "should_publish=${SHOULD_PUBLISH}"
+          } >> "${GITHUB_OUTPUT}"
+
+  # ---------------------------------------------------------------------------
+  # Job 2: 5-Target Parallel Native Rust Build Matrix (~10-20s each!)
+  # Zero crates.io downloads: only target/ incremental cache is needed.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build (${{ matrix.target_id }})
+    needs: preflight
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target_id: darwin-arm64
+            os: macos-14
+            rust_target: aarch64-apple-darwin
+            run_tests: true
+            ext: ''
+          - target_id: darwin-x64
+            os: macos-14
+            rust_target: x86_64-apple-darwin
+            run_tests: false
+            ext: ''
+          - target_id: linux-x64-musl
+            os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-musl
+            run_tests: true
+            ext: ''
+          - target_id: linux-arm64-musl
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            run_tests: true
+            ext: ''
+          - target_id: win32-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            run_tests: true
+            ext: '.exe'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (${{ matrix.rust_target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "${{ matrix.rust_target }}"
+          rustc --version
+          cargo --version
+
+      - name: Install musl toolchain (Linux musl targets)
+        if: startsWith(matrix.target_id, 'linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools libsqlite3-dev
+
+      - name: Cache zero-crate Rust build artifacts (target/ only)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.YYLO_CLI_DIR }}/target/${{ matrix.rust_target }}/release
+            ${{ env.YYLO_LEDGER_DIR }}/target/${{ matrix.rust_target }}/release
+            ${{ env.YYLO_FLOW_DIR }}/target/${{ matrix.rust_target }}/release
+          key: yylo-v3-${{ matrix.target_id }}-${{ hashFiles('**/Cargo.toml', '**/src/**/*.rs') }}
+          restore-keys: |
+            yylo-v3-${{ matrix.target_id }}-
+
+      - name: Parallel test & release build (yylo + yylo-ledger + yylo-flow)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="${{ matrix.rust_target }}"
+          RUN_TESTS="${{ matrix.run_tests }}"
+
+          build_crate() {
+            local dir="$1"
+            cd "$dir"
+            if [ "$RUN_TESTS" = "true" ]; then
+              cargo test --quiet
+            fi
+            cargo build --release --target "$TARGET" --quiet
+          }
+
+          pids=""
+          for dir in "${YYLO_CLI_DIR}" "${YYLO_LEDGER_DIR}" "${YYLO_FLOW_DIR}"; do
+            build_crate "$dir" &
+            pids="${pids} $!"
+          done
+          for pid in $pids; do
+            wait "$pid"
+          done
+
+      - name: Pack platform tarball & npm binary package
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/release-${{ matrix.target_id }}"
+          bash "${YYLO_CLI_DIR}/scripts/yylo-release" pack \
+            --out "${OUT}" \
+            --target "${{ matrix.target_id }}" \
+            --skip-build
+
+      - name: Upload platform artifact bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: yylo-v3-${{ matrix.target_id }}
+          path: ${{ runner.temp }}/release-${{ matrix.target_id }}
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Job 3: Assemble + Verify + Parallel Publish (GitHub Release + npm OIDC)
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Verify & Publish (GitHub + npm OIDC)
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm for OIDC Trusted Publishing (>=11.5.1)
+        run: npm install -g npm@latest && npm --version
+
+      - name: Download all 5 platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: yylo-v3-*
+          path: ${{ runner.temp }}/bundles
+
+      - name: Merge tarballs, npm packages, SHA256SUMS.txt, install.sh & release-manifest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ needs.preflight.outputs.version }}"
+          OUT="${RUNNER_TEMP}/dist-final"
+          mkdir -p "${OUT}/npm"
+
+          # Copy base @yylo/cli meta-package and install.sh from first bundle
+          FIRST="$(find "${RUNNER_TEMP}/bundles" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          cp -R "${FIRST}/npm/@yylo-cli" "${OUT}/npm/@yylo-cli"
+          cp "${FIRST}/install.sh" "${OUT}/install.sh"
+          chmod +x "${OUT}/install.sh"
+
+          # Merge all 5 platform tarballs & populated npm platform packages
+          : > "${OUT}/SHA256SUMS.txt"
+          for tid in darwin-arm64 darwin-x64 linux-x64-musl linux-arm64-musl win32-x64; do
+            bdir="${RUNNER_TEMP}/bundles/yylo-v3-${tid}"
+            tb="yylo-v${VER}-${tid}.tar.gz"
+            cp "${bdir}/${tb}" "${OUT}/${tb}"
+            cp -R "${bdir}/npm/@yylo-cli-${tid}" "${OUT}/npm/@yylo-cli-${tid}"
+            (cd "${OUT}" && sha256sum "${tb}") >> "${OUT}/SHA256SUMS.txt"
+          done
+          (cd "${OUT}" && sha256sum "install.sh") >> "${OUT}/SHA256SUMS.txt"
+
+          # Copy merged manifest & verify every checksum before any publication
+          cp "${FIRST}/release-manifest.json" "${OUT}/release-manifest.json"
+          (cd "${OUT}" && sha256sum -c SHA256SUMS.txt)
+
+          # Verify every npm package tarball via npm pack --dry-run
+          for pkg in "${OUT}"/npm/@yylo-cli*; do
+            (cd "${pkg}" && npm pack --dry-run >/dev/null)
+          done
+
+      - name: Attest SLSA build provenance for release artifacts
+        if: needs.preflight.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/dist-final/*.tar.gz
+            ${{ runner.temp }}/dist-final/install.sh
+            ${{ runner.temp }}/dist-final/SHA256SUMS.txt
+
+      - name: Parallel Publish — npm OIDC Trusted Publishing + GitHub Release
+        if: needs.preflight.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          VER: ${{ needs.preflight.outputs.version }}
+          IS_PRE: ${{ needs.preflight.outputs.is_prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/dist-final"
+          NPM_TAG="latest"
+          GH_EXTRA=""
+          if [ "${IS_PRE}" = "true" ]; then
+            NPM_TAG="next"
+            GH_EXTRA="--prerelease"
+          fi
+
+          # Lane A (background): Create GitHub Release with all 5 tarballs + checksums + installer
+          (
+            gh release create "${TAG}" \
+              "${OUT}"/yylo-v"${VER}"-*.tar.gz \
+              "${OUT}/SHA256SUMS.txt" \
+              "${OUT}/release-manifest.json" \
+              "${OUT}/install.sh" \
+              --title "YYLO ${TAG}" \
+              --verify-tag \
+              --generate-notes \
+              ${GH_EXTRA}
+          ) &
+          gh_pid=$!
+
+          # Lane B: Parallel publish all 5 platform npm packages via OIDC (zero NPM_TOKEN!)
+          npm_pids=""
+          for tid in darwin-arm64 darwin-x64 linux-x64-musl linux-arm64-musl win32-x64; do
+            (cd "${OUT}/npm/@yylo-cli-${tid}" && npm publish --provenance --access public --tag "${NPM_TAG}") &
+            npm_pids="${npm_pids} $!"
+          done
+          for pid in $npm_pids; do
+            wait "$pid"
+          done
+
+          # Publish @yylo/cli meta-package once all 5 optionalDependencies exist on npm
+          (cd "${OUT}/npm/@yylo-cli" && npm publish --provenance --access public --tag "${NPM_TAG}")
+
+          # Wait for GitHub Release lane to complete
+          wait "$gh_pid"
+          echo "Published YYLO ${TAG} to GitHub Releases and npm (${NPM_TAG}) via OIDC!"

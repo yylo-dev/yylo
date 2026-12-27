@@ -1,0 +1,24 @@
+[package]
+name = "yylo"
+version = "0.4.3"
+edition = "2021"
+description = "YYLO CLI v0.4 — Sub-1ms zero-dependency native multi-harness launcher, O(1) session manager, and Git superpowers"
+license = "MIT"
+
+[lib]
+name = "yylo"
+path = "src/lib.rs"
+
+[[bin]]
+name = "yylo"
+path = "src/main.rs"
+
+# Strict zero-dependency policy: no proc-macros, no async runtimes, no C/SQLite crates.
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
