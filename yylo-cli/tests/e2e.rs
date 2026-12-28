@@ -28,6 +28,14 @@ fn symlink_surface(dir: &Path, name: &str) -> PathBuf {
 }
 
 #[test]
+fn readme_links_terminal_index_badge_to_yylo_listing() {
+    let readme = include_str!("../../README.md");
+    assert!(readme.contains(
+        "[![yylo on The Terminal Index](https://cli.masoko.net/badge/yylo.svg)](https://cli.masoko.net/tools/yylo/)"
+    ));
+}
+
+#[test]
 #[cfg(unix)]
 fn multicall_shortcuts_ypl_ygg_ygl_ycd_and_side_by_side_3_suffixes() {
     let root = make_temp_dir("multicall");

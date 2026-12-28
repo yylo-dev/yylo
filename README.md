@@ -1,5 +1,7 @@
 # YYLO CLI (`yylo` / `yy`) v0.4
 
+[![yylo on The Terminal Index](https://cli.masoko.net/badge/yylo.svg)](https://cli.masoko.net/tools/yylo/)
+
 > Sub-1ms, **zero-dependency** native Rust multi-harness launcher, O(1) terminal-scoped session manager, zero-token Git safeguards, and Git superpowers.
 
 ---
