@@ -19,24 +19,72 @@ pub fn find_ledger_binary() -> Option<PathBuf> {
         return is_executable_file(&path).then_some(path);
     }
 
-    let mut candidates = Vec::new();
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for name in ["yylo-ledger", "yylo-ledger-v1"] {
-                candidates.push(dir.join(name));
+            let sibling_candidates: Vec<PathBuf> = ledger_sibling_names()
+                .iter()
+                .map(|name| dir.join(name))
+                .collect();
+            if let Some(found) = select_preferred_binary(&sibling_candidates) {
+                return Some(found);
             }
         }
     }
 
     if let Some(path_env) = env::var_os("PATH") {
-        for name in ["yylo-ledger-v1", "yylo-ledger"] {
-            for dir in env::split_paths(&path_env) {
-                candidates.push(dir.join(name));
+        // Respect PATH directory precedence while preferring native binaries over
+        // legacy `#!` script wrappers within the same directory.
+        for dir in env::split_paths(&path_env) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let dir_candidates: Vec<PathBuf> = ledger_path_names()
+                .iter()
+                .map(|name| dir.join(name))
+                .collect();
+            if let Some(found) = select_preferred_binary(&dir_candidates) {
+                return Some(found);
             }
         }
     }
 
-    select_preferred_binary(&candidates)
+    None
+}
+
+fn ledger_sibling_names() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &[
+            "yylo-ledger.exe",
+            "yylo-ledger-v1.exe",
+            "yl.exe",
+            "yylo-ledger",
+            "yylo-ledger-v1",
+            "yl",
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        &["yylo-ledger", "yylo-ledger-v1", "yl"]
+    }
+}
+
+fn ledger_path_names() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &[
+            "yylo-ledger-v1.exe",
+            "yylo-ledger.exe",
+            "yl.exe",
+            "yylo-ledger-v1",
+            "yylo-ledger",
+            "yl",
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        &["yylo-ledger-v1", "yylo-ledger", "yl"]
+    }
 }
 
 fn select_preferred_binary(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -113,6 +161,265 @@ pub fn mark_task_status(
         Ok(out) => Ok(out.status.success()),
         Err(_) => Ok(false),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerTaskSummary {
+    pub id: String,
+    pub status: String,
+    pub title: String,
+    pub content: String,
+}
+
+/// Query unblocked ready tasks from `yylo-ledger` (`yl ready [--tag <TAG>] --json`).
+pub fn list_ready_tasks(
+    ctx: &RepoContext,
+    tag: Option<&str>,
+    limit: Option<usize>,
+) -> Result<Vec<LedgerTaskSummary>, String> {
+    let bin = find_ledger_binary().ok_or_else(|| {
+        "no yylo-ledger (yl) binary found on PATH or YYLO_LEDGER_BIN; pass --tasks <A,B,C> or install yylo-ledger".to_string()
+    })?;
+
+    let mut cmd = Command::new(&bin);
+    cmd.current_dir(&ctx.repo_root)
+        .stdin(Stdio::null())
+        .arg("ready");
+    if let Some(t) = tag {
+        let trimmed = t.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+            return Err(format!("invalid --tag value {t:?}"));
+        }
+        cmd.args(["--tag", trimmed]);
+    }
+    if let Some(lim) = limit {
+        cmd.args(["--limit", &lim.to_string()]);
+    }
+    cmd.arg("--json");
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to run {} ready: {e}", bin.display()))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = if stderr.trim().is_empty() {
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        } else {
+            stderr.trim().to_string()
+        };
+        return Err(format!(
+            "ledger ready failed (exit {}): {detail}",
+            out.status.code().unwrap_or(-1),
+        ));
+    }
+
+    let raw = String::from_utf8_lossy(&out.stdout);
+    parse_ready_tasks_json(&raw)
+}
+
+/// Best-effort lookup of a single task's status/title/content from `yylo-ledger`.
+pub fn get_task_info(ctx: &RepoContext, task_id: &str) -> Option<LedgerTaskSummary> {
+    if lock::validate_task_id(task_id).is_err() {
+        return None;
+    }
+    let bin = find_ledger_binary()?;
+    let out = Command::new(bin)
+        .current_dir(&ctx.repo_root)
+        .stdin(Stdio::null())
+        .args(["get", task_id, "--json"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let id =
+        json::extract_top_level_string_field(&raw, "id").unwrap_or_else(|| task_id.to_string());
+    let status = json::extract_top_level_string_field(&raw, "status").unwrap_or_default();
+    let title = json::extract_top_level_string_field(&raw, "title").unwrap_or_default();
+    let content = json::extract_top_level_string_field(&raw, "content").unwrap_or_default();
+    Some(LedgerTaskSummary {
+        id,
+        status,
+        title,
+        content,
+    })
+}
+
+/// Parse `yylo-ledger ready --json` payloads:
+/// - `{"count": N, "records": [{"id": "...", "status": "...", "title": "..."}, ...]}`
+/// - `[{"id": "...", ...}, ...]`
+/// - `["T-1", "T-2"]`
+pub fn parse_ready_tasks_json(raw: &str) -> Result<Vec<LedgerTaskSummary>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Locate the array slice: either top-level `[...]` or the `"records"` / `"tasks"` array.
+    let array_slice = if trimmed.starts_with('[') {
+        trimmed
+    } else if let Some(arr) = find_json_array_for_key(trimmed, "records")
+        .or_else(|| find_json_array_for_key(trimmed, "tasks"))
+    {
+        arr
+    } else {
+        return Err("unexpected ledger ready --json payload (expected JSON array or {\"records\":[...]})".to_string());
+    };
+
+    let elements = split_json_array_elements(array_slice)?;
+    let mut out = Vec::with_capacity(elements.len());
+    for elem in elements {
+        let e = elem.trim();
+        if e.is_empty() {
+            continue;
+        }
+        if e.starts_with('{') {
+            if let Some(id) = json::extract_top_level_string_field(e, "id") {
+                if !id.trim().is_empty() {
+                    out.push(LedgerTaskSummary {
+                        id,
+                        status: json::extract_top_level_string_field(e, "status")
+                            .unwrap_or_default(),
+                        title: json::extract_top_level_string_field(e, "title")
+                            .unwrap_or_default(),
+                        content: json::extract_top_level_string_field(e, "content")
+                            .unwrap_or_default(),
+                    });
+                }
+            }
+        } else if e.starts_with('"') {
+            let wrapped = format!("{{\"id\":{e}}}");
+            if let Some(id) = json::extract_top_level_string_field(&wrapped, "id") {
+                if !id.trim().is_empty() {
+                    out.push(LedgerTaskSummary {
+                        id,
+                        status: String::new(),
+                        title: String::new(),
+                        content: String::new(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn find_json_array_for_key<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    let needle = format!("\"{key}\"");
+    let mut i = 0;
+    let mut stack: Vec<u8> = Vec::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                stack.push(b'}');
+                i += 1;
+            }
+            b'[' => {
+                stack.push(b']');
+                i += 1;
+            }
+            b'}' | b']' => {
+                if stack.pop() != Some(bytes[i]) {
+                    return None;
+                }
+                i += 1;
+            }
+            b'"' => {
+                let start = i;
+                i = skip_json_string(bytes, i)?;
+                if stack.len() == 1 && stack[0] == b'}' && &s[start..i] == needle {
+                    let mut j = i;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if bytes.get(j) == Some(&b':') {
+                        j += 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if bytes.get(j) == Some(&b'[') {
+                            return Some(&s[j..]);
+                        }
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                let esc = *bytes.get(i + 1)?;
+                if !esc.is_ascii() {
+                    return None;
+                }
+                i += 2;
+            }
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn split_json_array_elements(array_slice: &str) -> Result<Vec<&str>, String> {
+    let bytes = array_slice.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return Err("expected '[' at start of JSON array".to_string());
+    }
+    let mut out = Vec::new();
+    let mut i = 1;
+    let mut stack: Vec<u8> = vec![b']'];
+    let mut elem_start: Option<usize> = None;
+
+    while i < bytes.len() && !stack.is_empty() {
+        let b = bytes[i];
+        if stack.len() == 1 && elem_start.is_none() && !b.is_ascii_whitespace() && b != b']' && b != b',' {
+            elem_start = Some(i);
+        }
+        match b {
+            b'"' => {
+                i = skip_json_string(bytes, i)
+                    .ok_or_else(|| "unterminated or invalid string in ledger JSON array".to_string())?;
+                continue;
+            }
+            b'[' => stack.push(b']'),
+            b'{' => stack.push(b'}'),
+            b']' | b'}' => {
+                if stack.pop() != Some(b) {
+                    return Err("mismatched bracket in ledger JSON array".to_string());
+                }
+                if stack.is_empty() {
+                    if let Some(start) = elem_start.take() {
+                        out.push(&array_slice[start..i]);
+                    }
+                    break;
+                }
+            }
+            b',' if stack.len() == 1 => {
+                if let Some(start) = elem_start.take() {
+                    out.push(&array_slice[start..i]);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if !stack.is_empty() {
+        return Err("unterminated JSON array in ledger output".to_string());
+    }
+    Ok(out)
 }
 
 pub fn receipt_path(ctx: &RepoContext, key: &str) -> PathBuf {
@@ -323,5 +630,49 @@ mod tests {
         let fallback = select_preferred_binary(&[script.clone()]);
         assert_eq!(fallback, Some(script));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parse_ready_tasks_json_handles_records_objects_and_strings() {
+        let payload = r#"{"count":2,"records":[{"id":"T-1","status":"todo","title":"First \"quoted\" [item]"},{"id":"T-2","status":"backlog","title":"Second"}]}"#;
+        let tasks = parse_ready_tasks_json(payload).unwrap();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id, "T-1");
+        assert_eq!(tasks[0].status, "todo");
+        assert_eq!(tasks[0].title, "First \"quoted\" [item]");
+        assert_eq!(tasks[1].id, "T-2");
+
+        let arr = parse_ready_tasks_json(r#"["A","B"]"#).unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0].id, "A");
+        assert_eq!(arr[1].id, "B");
+
+        assert!(parse_ready_tasks_json(r#"{"count":0,"records":[]}"#).unwrap().is_empty());
+        assert!(parse_ready_tasks_json("{\"other\":1}").is_err());
+    }
+
+    #[test]
+    fn parse_ready_tasks_json_handles_real_yl_nested_objects_and_malformed_escapes() {
+        // Mirrors real `yl ready --json` shape with nested objects/arrays and omitted `content`.
+        let real_like = r#"{"count":2,"records":[
+            {"id":"Z5RjO0","kind":"task","title":"Real \"task\"","status":"todo","tags":["P0","YYLO"],"blocked_by":[],"provenance":{"id":"WRONG_NESTED","status":"done","content":"EVIL_NESTED"}},
+            {"id":"NLkh98","kind":"task","title":"Second","status":"backlog","tags":[],"blocked_by":[]}
+        ]}"#;
+        let tasks = parse_ready_tasks_json(real_like).unwrap();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id, "Z5RjO0");
+        assert_eq!(tasks[0].status, "todo");
+        assert_eq!(tasks[0].title, "Real \"task\"");
+        assert_eq!(
+            tasks[0].content, "",
+            "nested provenance.content must NOT leak into top-level task summary"
+        );
+        assert_eq!(tasks[1].id, "NLkh98");
+        assert_eq!(tasks[1].status, "backlog");
+
+        // Malformed backslash followed by multi-byte UTF-8 must error cleanly without panicking.
+        assert!(parse_ready_tasks_json("{\"records\":[\"\\é\"]}").is_err());
+        // Mismatched brackets must error cleanly.
+        assert!(parse_ready_tasks_json(r#"[{"id":"T-1"}}]"#).is_err());
     }
 }

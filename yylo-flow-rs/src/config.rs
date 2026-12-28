@@ -18,17 +18,18 @@ pub fn default_state_root() -> PathBuf {
     if let Some(xdg) = env_non_empty("XDG_STATE_HOME") {
         return expand_tilde(&xdg).join("yylo");
     }
-    if let Some(home) = env_non_empty("HOME") {
+    if let Some(home) = env_non_empty("HOME").or_else(|| env_non_empty("USERPROFILE")) {
         return PathBuf::from(home).join(".local").join("state").join("yylo");
     }
     let suffix = env_non_empty("USER")
+        .or_else(|| env_non_empty("USERNAME"))
         .filter(|u| {
             !u.is_empty()
                 && u.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
         })
         .unwrap_or_else(|| std::process::id().to_string());
-    PathBuf::from(format!("/tmp/yylo-state-{suffix}"))
+    env::temp_dir().join(format!("yylo-state-{suffix}"))
 }
 
 pub fn load_config(ctx: &RepoContext) -> Result<FlowConfig, String> {
@@ -345,7 +346,7 @@ fn expand_tilde_path(path: &Path) -> PathBuf {
     }
 }
 
-fn strip_toml_comment(line: &str) -> &str {
+pub(crate) fn strip_toml_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut in_double = false;
     let mut in_single = false;
@@ -375,7 +376,7 @@ fn strip_toml_comment(line: &str) -> &str {
     line
 }
 
-fn is_array_closed(s: &str) -> bool {
+pub(crate) fn is_array_closed(s: &str) -> bool {
     let mut depth = 0i32;
     let mut in_double = false;
     let mut in_single = false;
@@ -411,7 +412,7 @@ fn is_array_closed(s: &str) -> bool {
     false
 }
 
-fn parse_toml_string(val: &str, line_no: usize) -> Result<String, String> {
+pub(crate) fn parse_toml_string(val: &str, line_no: usize) -> Result<String, String> {
     let (parsed, rest) = consume_toml_string(val, line_no)?;
     if !rest.trim().is_empty() {
         return Err(format!(
@@ -479,7 +480,7 @@ fn consume_toml_string(s: &str, line_no: usize) -> Result<(String, &str), String
     ))
 }
 
-fn parse_toml_string_array(val: &str, line_no: usize) -> Result<Vec<String>, String> {
+pub(crate) fn parse_toml_string_array(val: &str, line_no: usize) -> Result<Vec<String>, String> {
     let inner = val
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
@@ -505,7 +506,7 @@ fn parse_toml_string_array(val: &str, line_no: usize) -> Result<Vec<String>, Str
     Ok(out)
 }
 
-fn parse_toml_bool(val: &str, line_no: usize) -> Result<bool, String> {
+pub(crate) fn parse_toml_bool(val: &str, line_no: usize) -> Result<bool, String> {
     match val {
         "true" => Ok(true),
         "false" => Ok(false),
@@ -515,7 +516,7 @@ fn parse_toml_bool(val: &str, line_no: usize) -> Result<bool, String> {
     }
 }
 
-fn parse_toml_u64(val: &str, line_no: usize) -> Result<u64, String> {
+pub(crate) fn parse_toml_u64(val: &str, line_no: usize) -> Result<u64, String> {
     let cleaned = val.replace('_', "");
     cleaned.parse::<u64>().map_err(|_| {
         format!("flow.toml line {line_no}: expected unsigned integer, found {val:?}")

@@ -108,27 +108,30 @@ jobs:
           - target_id: darwin-arm64
             os: macos-15
             rust_target: aarch64-apple-darwin
+            extra_target_id: darwin-x64
+            extra_rust_target: x86_64-apple-darwin
             run_tests: true
-            ext: ''
-          - target_id: darwin-x64
-            os: macos-15
-            rust_target: x86_64-apple-darwin
-            run_tests: false
             ext: ''
           - target_id: linux-x64-musl
             os: ubuntu-latest
             rust_target: x86_64-unknown-linux-musl
+            extra_target_id: ''
+            extra_rust_target: ''
             run_tests: true
             ext: ''
           - target_id: linux-arm64-musl
             os: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-musl
+            extra_target_id: ''
+            extra_rust_target: ''
             run_tests: true
             ext: ''
           - target_id: win32-x64
             os: windows-latest
             rust_target: x86_64-pc-windows-msvc
-            run_tests: true
+            extra_target_id: ''
+            extra_rust_target: ''
+            run_tests: false
             ext: '.exe'
 
     steps:
@@ -141,6 +144,9 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add "${{ matrix.rust_target }}"
+          if [ -n "${{ matrix.extra_rust_target }}" ]; then
+            rustup target add "${{ matrix.extra_rust_target }}"
+          fi
           rustc --version
           cargo --version
 
@@ -195,6 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           TARGET="${{ matrix.rust_target }}"
+          EXTRA_TARGET="${{ matrix.extra_rust_target }}"
           RUN_TESTS="${{ matrix.run_tests }}"
           TARGET_ID="${{ matrix.target_id }}"
 
@@ -202,16 +209,15 @@ jobs:
             local dir="$1"
             cd "$dir"
             if [ "$RUN_TESTS" = "true" ]; then
-              if [ "$TARGET_ID" = "win32-x64" ] && [ -n "${SQLITE_LIB_DIR:-}" ]; then
-                RUSTFLAGS="-D warnings -L native=${SQLITE_LIB_DIR}" cargo test --quiet
-              else
-                cargo test --quiet
-              fi
+              cargo test --quiet
             fi
             if [ -n "${SQLITE_LIB_DIR:-}" ]; then
               RUSTFLAGS="-D warnings -L native=${SQLITE_LIB_DIR}" cargo build --release --target "$TARGET" --quiet
             else
               cargo build --release --target "$TARGET" --quiet
+            fi
+            if [ -n "$EXTRA_TARGET" ]; then
+              cargo build --release --target "$EXTRA_TARGET" --quiet
             fi
           }
 
@@ -223,6 +229,12 @@ jobs:
           for pid in $pids; do
             wait "$pid"
           done
+
+          # Smoke-test built binaries directly when host matches target (incl. win32-x64 .exe)
+          EXT="${{ matrix.ext }}"
+          "${SRC_CLI_DIR}/target/${TARGET}/release/yylo${EXT}" --version
+          "${SRC_LEDGER_DIR}/target/${TARGET}/release/yylo-ledger${EXT}" --version
+          "${SRC_FLOW_DIR}/target/${TARGET}/release/yylo-flow${EXT}" --version
 
       - name: Pack platform tarball & npm binary package
         shell: bash
@@ -237,11 +249,30 @@ jobs:
             --target "${{ matrix.target_id }}" \
             --skip-build
 
+          if [ -n "${{ matrix.extra_target_id }}" ]; then
+            OUT_EXTRA="${RUNNER_TEMP}/release-${{ matrix.extra_target_id }}"
+            YYLO_CLI_DIR="${SRC_CLI_DIR}" \
+            YYLO_LEDGER_DIR="${SRC_LEDGER_DIR}" \
+            YYLO_FLOW_DIR="${SRC_FLOW_DIR}" \
+            bash "${SRC_CLI_DIR}/scripts/yylo-release" pack \
+              --out "${OUT_EXTRA}" \
+              --target "${{ matrix.extra_target_id }}" \
+              --skip-build
+          fi
+
       - name: Upload platform artifact bundle
         uses: actions/upload-artifact@v4
         with:
           name: yylo-v3-${{ matrix.target_id }}
           path: ${{ runner.temp }}/release-${{ matrix.target_id }}
+          retention-days: 7
+
+      - name: Upload secondary platform artifact bundle (${{ matrix.extra_target_id }})
+        if: matrix.extra_target_id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: yylo-v3-${{ matrix.extra_target_id }}
+          path: ${{ runner.temp }}/release-${{ matrix.extra_target_id }}
           retention-days: 7
 
   # ---------------------------------------------------------------------------

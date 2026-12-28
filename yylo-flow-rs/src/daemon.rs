@@ -33,7 +33,7 @@ const SIGTERM: i32 = 15;
 static DAEMON_STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" {
-    fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    fn signal(sig: i32, handler: usize) -> usize;
 }
 
 extern "C" fn handle_daemon_stop_signal(_sig: i32) {
@@ -42,10 +42,11 @@ extern "C" fn handle_daemon_stop_signal(_sig: i32) {
 
 fn install_stop_signal_handlers() {
     DAEMON_STOP.store(false, Ordering::SeqCst);
+    let handler = handle_daemon_stop_signal as *const () as usize;
     // SAFETY: `handle_daemon_stop_signal` only performs an async-signal-safe atomic store.
     unsafe {
-        let _ = signal(SIGINT, handle_daemon_stop_signal);
-        let _ = signal(SIGTERM, handle_daemon_stop_signal);
+        let _ = signal(SIGINT, handler);
+        let _ = signal(SIGTERM, handler);
     }
 }
 
@@ -543,8 +544,8 @@ fn drain_daemon_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use crate::merge::{conflict_ref, ready_ref, task_branch_name, task_worktree_path};
+    use std::fs;
     use std::path::Path;
     use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -672,6 +673,7 @@ mod tests {
         assert_eq!(socket_path(&short_ctx), PathBuf::from("/tmp/yylo-short/lander.sock"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn speculative_bisect_isolates_check_failure_while_landing_healthy_task() {
         let mut fx = setup_fixture("bisect-check");
@@ -749,14 +751,17 @@ mod tests {
             assert!(fallback.to_string_lossy().contains(&long_ctx.project_hash));
         }
 
-        // Hold daemon lock and verify second `run_daemon` fails fast instead of blocking/stealing!
-        let locks_dir = fx.ctx.flow_dir.join("locks");
-        lock::create_private_dir_all(&locks_dir).unwrap();
-        let _held = lock::try_acquire_lock(&locks_dir.join("lander-daemon.lock"))
-            .unwrap()
-            .unwrap();
-        let err = run_daemon(&fx.ctx, &fx.cfg, false, true, false).unwrap_err();
-        assert!(err.contains("already running"));
+        #[cfg(unix)]
+        {
+            // Hold daemon lock and verify second `run_daemon` fails fast instead of blocking/stealing!
+            let locks_dir = fx.ctx.flow_dir.join("locks");
+            lock::create_private_dir_all(&locks_dir).unwrap();
+            let _held = lock::try_acquire_lock(&locks_dir.join("lander-daemon.lock"))
+                .unwrap()
+                .unwrap();
+            let err = run_daemon(&fx.ctx, &fx.cfg, false, true, false).unwrap_err();
+            assert!(err.contains("already running"));
+        }
     }
 
     #[test]

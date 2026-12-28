@@ -1455,3 +1455,966 @@ fn adversarial_provenance_and_worktree_lock_edge_cases() {
         Some(r#"{"a":1},"evil":true,{}"#)
     );
 }
+
+#[test]
+fn run_workflow_dry_run_slicing_and_error_validation() {
+    let fx = TestRepo::new("wf-dry");
+    let flow_bin = bin_path();
+
+    let wf_path = fx.root.join("pipeline.toml");
+    fs::write(
+        &wf_path,
+        r#"
+name = "ci-diamond"
+parallel = 2
+
+[vars]
+env = "test"
+
+[[step]]
+id = "plan"
+cmd = "echo plan {{vars.env}}"
+
+[[step]]
+id = "lint"
+depends_on = ["plan"]
+cmd = "echo lint"
+
+[[step]]
+id = "test"
+depends_on = ["plan"]
+cmd = "echo test"
+
+[[step]]
+id = "deploy"
+depends_on = ["lint", "test"]
+cmd = "echo deploy"
+"#,
+    )
+    .unwrap();
+
+    // 1. Full dry-run validates DAG & prints single-line RFC 8259 JSON plan.
+    let out = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--workflow",
+            &wf_path.display().to_string(),
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "workflow dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = assert_single_json_object(&out.stdout);
+    assert_eq!(json::extract_bool_field(&j, "dry_run"), Some(true));
+    assert_eq!(json::extract_string_field(&j, "workflow").as_deref(), Some("ci-diamond"));
+    assert_eq!(json::extract_u64_field(&j, "steps_count"), Some(4));
+    assert!(j.contains(r#"["lint","test"]"#), "expected parallel wave: {j}");
+
+    // 2. --through lint slices to [plan, lint].
+    let out_through = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "run",
+            "--workflow",
+            &wf_path.display().to_string(),
+            "--through",
+            "lint",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert!(out_through.status.success());
+    let j_through = assert_single_json_object(&out_through.stdout);
+    assert_eq!(json::extract_u64_field(&j_through, "steps_count"), Some(2));
+    assert!(!j_through.contains("\"deploy\""), "should exclude deploy: {j_through}");
+
+    // 3. --from test slices to [test, deploy].
+    let out_from = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--workflow",
+            &wf_path.display().to_string(),
+            "--from",
+            "test",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert!(out_from.status.success());
+    let j_from = assert_single_json_object(&out_from.stdout);
+    assert_eq!(json::extract_u64_field(&j_from, "steps_count"), Some(2));
+    assert!(!j_from.contains("\"plan\""), "should exclude plan: {j_from}");
+
+    // 4. Cyclic workflow rejected cleanly.
+    let cyclic = fx.root.join("cyclic.toml");
+    fs::write(
+        &cyclic,
+        "[[step]]\nid = \"a\"\ndepends_on = [\"b\"]\ncmd = \"true\"\n[[step]]\nid = \"b\"\ndepends_on = [\"a\"]\ncmd = \"true\"\n",
+    )
+    .unwrap();
+    let out_cyc = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &["task", "run", "--workflow", &cyclic.display().to_string(), "--dry-run"],
+    );
+    assert!(!out_cyc.status.success());
+    let err = String::from_utf8_lossy(&out_cyc.stderr);
+    assert!(err.contains("cycle"), "expected cycle error, got: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_single_task_loop_retries_checks_and_timeout() {
+    let fx = TestRepo::new("single-loop");
+    let flow_bin = bin_path();
+
+    // Configure a Merkle check in .yylo/flow.toml that requires `ok.txt` to contain "GOOD".
+    let cfg_path = fx.repo.join(".yylo").join("flow.toml");
+    let mut cfg_src = fs::read_to_string(&cfg_path).unwrap();
+    cfg_src.push_str(
+        "\n[[check]]\nid = \"verify-good\"\ncwd = \".\"\nargv = [\"sh\", \"-c\", \"grep -qx GOOD ok.txt\"]\ninput_paths = [\"ok.txt\"]\ntimeout_secs = 30\n",
+    );
+    fs::write(&cfg_path, cfg_src).unwrap();
+    run_git(&fx.repo, &["add", ".yylo/flow.toml"]);
+    run_git(&fx.repo, &["commit", "-m", "add check"]);
+    run_git(&fx.repo, &["branch", "-f", "target", "main"]);
+
+    // Turn 1 exits 1 (retry), Turn 2 commits BAD (check fails -> YYLO_LAST_ERROR set),
+    // Turn 3 commits GOOD (check passes -> ready ref published & landed!).
+    let script = r#"
+if [ "$YYLO_TURN" = "1" ]; then
+  echo "transient failure" >&2
+  exit 1
+elif [ "$YYLO_TURN" = "2" ]; then
+  echo "BAD" > ok.txt
+  git add ok.txt
+  git commit -q -m "attempt 2 bad"
+  exit 0
+else
+  test -n "$YYLO_LAST_ERROR"
+  echo "GOOD" > ok.txt
+  git add ok.txt
+  git commit -q -m "attempt 3 good"
+  exit 0
+fi
+"#;
+    let out = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-LOOP",
+            "--max-turns",
+            "4",
+            "--land",
+            "--no-hydrate",
+            "--json",
+            "--cmd",
+            script,
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "single-task loop failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = assert_single_json_object(&out.stdout);
+    assert_eq!(json::extract_bool_field(&j, "ok"), Some(true));
+    assert_eq!(json::extract_u64_field(&j, "turns"), Some(3));
+    assert_eq!(json::extract_u64_field(&j, "landed"), Some(1));
+    let receipt_path = json::extract_string_field(&j, "receipt_path").unwrap();
+    let receipt_raw = fs::read_to_string(&receipt_path).unwrap();
+    assert!(json::is_valid_json_object(&receipt_raw));
+
+    // Verify `ok.txt` landed on refs/heads/target.
+    let landed_content = run_git(&fx.repo, &["show", "refs/heads/target:ok.txt"]);
+    assert_eq!(landed_content, "GOOD");
+
+    // Timeout enforcement: sleeping child killed cleanly at ~1s with exit_code 124.
+    let t0 = Instant::now();
+    let out_to = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-TIMEOUT",
+            "--max-turns",
+            "1",
+            "--timeout",
+            "1",
+            "--no-hydrate",
+            "--json",
+            "--cmd",
+            "sleep 15",
+        ],
+    );
+    let elapsed = t0.elapsed();
+    assert!(!out_to.status.success(), "timed-out run must exit non-zero");
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "timeout took too long: {elapsed:?}"
+    );
+    let j_to = assert_single_json_object(&out_to.stdout);
+    assert_eq!(json::extract_bool_field(&j_to, "ok"), Some(false));
+    assert_eq!(json::extract_i64_field(&j_to, "exit_code"), Some(124));
+    let err = json::extract_string_field(&j_to, "error").unwrap_or_default();
+    assert!(err.contains("timed out"), "expected timeout error, got: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_parallel_tasks_isolated_worktrees_and_auto_land_with_provenance() {
+    let fx = TestRepo::new("par-land");
+    let flow_bin = bin_path();
+
+    let cmd_str = r#"
+echo "content for $YYLO_TASK_ID" > "${YYLO_TASK_ID}.txt"
+git add "${YYLO_TASK_ID}.txt"
+git commit -q -m "complete ${YYLO_TASK_ID}"
+"#;
+
+    let out = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--tasks",
+            "A,B,C",
+            "--parallel",
+            "3",
+            "--land",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            cmd_str,
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "parallel run --land failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = assert_single_json_object(&out.stdout);
+    assert_eq!(json::extract_bool_field(&j, "ok"), Some(true));
+    assert_eq!(json::extract_u64_field(&j, "total"), Some(3));
+    assert_eq!(json::extract_u64_field(&j, "succeeded"), Some(3));
+    assert_eq!(json::extract_u64_field(&j, "landed"), Some(3));
+
+    // All 3 files must exist on refs/heads/target with immutable provenance notes!
+    for id in ["A", "B", "C"] {
+        let content = run_git(&fx.repo, &["show", &format!("refs/heads/target:{id}.txt")]);
+        assert_eq!(content, format!("content for {id}"));
+
+        let prov = fx.cmd(&flow_bin, &fx.repo, &["task", "provenance", id, "--json"]);
+        assert!(
+            prov.status.success(),
+            "missing provenance note for {id}: {}",
+            String::from_utf8_lossy(&prov.stderr)
+        );
+        let pj = assert_single_json_object(&prov.stdout);
+        assert_eq!(json::extract_bool_field(&pj, "found"), Some(true));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn run_workflow_parallel_fan_out_and_fan_in_timing_proof() {
+    let fx = TestRepo::new("wf-dag");
+    let flow_bin = bin_path();
+
+    let sync_dir = fx.root.join("barrier");
+    fs::create_dir_all(&sync_dir).unwrap();
+    let final_out = fx.root.join("final.txt");
+    let wf_path = fx.root.join("dag.toml");
+
+    // B and C synchronize via a file barrier: B writes b.go and waits for c.go,
+    // C writes c.go and waits for b.go. This is IMPOSSIBLE sequentially and proves
+    // true concurrent DAG fan-out; D then fans in and receives both outputs.
+    let toml = format!(
+        r#"
+name = "fan-out-in"
+parallel = 2
+
+[vars]
+greeting = "hello"
+sync_dir = {sync_dir}
+final_out = {final_out}
+
+[[step]]
+id = "a"
+cmd = "printf 'A-%s' '{{{{vars.greeting}}}}'"
+
+[[step]]
+id = "b"
+depends_on = ["a"]
+cmd = """
+touch "{{{{vars.sync_dir}}}}/b.go"
+i=0
+while [ ! -f "{{{{vars.sync_dir}}}}/c.go" ] && [ "$i" -lt 80 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+test -f "{{{{vars.sync_dir}}}}/c.go"
+printf 'B(%s)' '{{{{prev.a.output}}}}'
+"""
+
+[[step]]
+id = "c"
+depends_on = ["a"]
+cmd = """
+touch "{{{{vars.sync_dir}}}}/c.go"
+i=0
+while [ ! -f "{{{{vars.sync_dir}}}}/b.go" ] && [ "$i" -lt 80 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+test -f "{{{{vars.sync_dir}}}}/b.go"
+printf 'C(%s)' '{{{{prev.a.output}}}}'
+"""
+
+[[step]]
+id = "d"
+depends_on = ["b", "c"]
+cmd = "printf '%s|%s' '{{{{prev.b.output}}}}' '{{{{prev.c.output}}}}' > '{{{{vars.final_out}}}}'"
+"#,
+        sync_dir = json::escape(&sync_dir.display().to_string()),
+        final_out = json::escape(&final_out.display().to_string()),
+    );
+    fs::write(&wf_path, toml).unwrap();
+
+    let out = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--workflow",
+            &wf_path.display().to_string(),
+            "--var",
+            "greeting=world",
+            "--json",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "DAG workflow failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = assert_single_json_object(&out.stdout);
+    assert_eq!(json::extract_bool_field(&j, "ok"), Some(true));
+    assert_eq!(json::extract_u64_field(&j, "succeeded"), Some(4));
+
+    let combined = fs::read_to_string(&final_out).unwrap();
+    assert_eq!(combined, "B(A-world)|C(A-world)");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_failure_isolation_continue_on_error_vs_fail_fast_and_drop_on_fail() {
+    let fx = TestRepo::new("fail-iso");
+    let flow_bin = bin_path();
+
+    let marker = fx.root.join("ok_branch_ran");
+    let wf_path = fx.root.join("fail-dag.toml");
+    let toml = format!(
+        r#"
+name = "isolation"
+parallel = 2
+
+[[step]]
+id = "bad"
+cmd = "exit 7"
+
+[[step]]
+id = "bad_child"
+depends_on = ["bad"]
+cmd = "echo should-not-run"
+
+[[step]]
+id = "ok_branch"
+cmd = {ok_cmd}
+"#,
+        ok_cmd = json::escape(&format!("sleep 0.15 && touch '{}'", marker.display())),
+    );
+    fs::write(&wf_path, toml).unwrap();
+
+    // 1. With --continue-on-error: ok_branch succeeds, bad fails, bad_child skipped.
+    let out_cont = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--workflow",
+            &wf_path.display().to_string(),
+            "--continue-on-error",
+            "--json",
+        ],
+    );
+    assert!(!out_cont.status.success());
+    let jc = assert_single_json_object(&out_cont.stdout);
+    assert_eq!(json::extract_u64_field(&jc, "succeeded"), Some(1));
+    assert_eq!(json::extract_u64_field(&jc, "failed"), Some(1));
+    assert_eq!(json::extract_u64_field(&jc, "skipped"), Some(1));
+    assert!(marker.exists(), "ok_branch must complete under --continue-on-error");
+
+    // 2. Without --continue-on-error (fail-fast): ok_branch cancelled before marker created.
+    let _ = fs::remove_file(&marker);
+    let out_ff = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &["task", "run", "--workflow", &wf_path.display().to_string(), "--json"],
+    );
+    assert!(!out_ff.status.success());
+    let jf = assert_single_json_object(&out_ff.stdout);
+    assert_eq!(json::extract_u64_field(&jf, "succeeded"), Some(0));
+    assert!(!marker.exists(), "fail-fast should cancel in-flight sibling");
+
+    // 3. Default failed task keeps worktree intact; --drop-on-fail cleans it up.
+    let out_keep = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-KEEP",
+            "--max-turns",
+            "1",
+            "--no-hydrate",
+            "--json",
+            "--cmd",
+            "exit 1",
+        ],
+    );
+    assert!(!out_keep.status.success());
+    let j_keep = assert_single_json_object(&out_keep.stdout);
+    let keep_wt = PathBuf::from(json::extract_string_field(&j_keep, "worktree").unwrap());
+    assert!(keep_wt.exists(), "failed worktree must remain intact by default");
+
+    let out_drop = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-DROP",
+            "--max-turns",
+            "1",
+            "--no-hydrate",
+            "--drop-on-fail",
+            "--json",
+            "--cmd",
+            "exit 1",
+        ],
+    );
+    assert!(!out_drop.status.success());
+    let j_drop = assert_single_json_object(&out_drop.stdout);
+    let drop_wt = PathBuf::from(json::extract_string_field(&j_drop, "worktree").unwrap());
+    assert!(!drop_wt.exists(), "--drop-on-fail must remove failed worktree");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_tag_discovery_with_mock_yl_in_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = TestRepo::new("tag-yl");
+    let flow_bin = bin_path();
+
+    let mock_bin_dir = fx.root.join("mock-bin");
+    fs::create_dir_all(&mock_bin_dir).unwrap();
+    let mark_log = fx.root.join("yl-marks.log");
+    let mock_yl = mock_bin_dir.join("yl");
+    fs::write(
+        &mock_yl,
+        format!(
+            r#"#!/bin/sh
+if [ "$1" = "ready" ]; then
+  printf '{{"count":2,"records":[{{"id":"L-1","status":"todo","title":"First task"}},{{"id":"L-2","status":"todo","title":"Second task"}}]}}'
+  exit 0
+elif [ "$1" = "mark" ]; then
+  echo "$@" >> "{}"
+  exit 0
+elif [ "$1" = "get" ]; then
+  exit 1
+fi
+exit 0
+"#,
+            mark_log.display()
+        ),
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&mock_yl).unwrap().permissions();
+    perms.set_mode(0o700);
+    fs::set_permissions(&mock_yl, perms).unwrap();
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{orig_path}", mock_bin_dir.display());
+    let commit_cmd = r#"
+echo "done $YYLO_TASK_ID" > "${YYLO_TASK_ID}.md"
+git add "${YYLO_TASK_ID}.md"
+git commit -q -m "finish $YYLO_TASK_ID"
+"#;
+
+    let out = Command::new(&flow_bin)
+        .current_dir(&fx.repo)
+        .args([
+            "task",
+            "run",
+            "--tag",
+            "sprint1",
+            "--parallel",
+            "2",
+            "--land",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            commit_cmd,
+        ])
+        .env("PATH", new_path)
+        .env_remove("YYLO_LEDGER_BIN")
+        .env("YYLO_STATE_DIR", &fx.state_dir)
+        .env("GIT_AUTHOR_NAME", "Integration Tester")
+        .env("GIT_AUTHOR_EMAIL", "it@example.com")
+        .env("GIT_COMMITTER_NAME", "Integration Tester")
+        .env("GIT_COMMITTER_EMAIL", "it@example.com")
+        .output()
+        .expect("spawn yylo-flow");
+
+    assert!(
+        out.status.success(),
+        "tag run failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = assert_single_json_object(&out.stdout);
+    assert_eq!(json::extract_bool_field(&j, "ok"), Some(true));
+    assert_eq!(json::extract_u64_field(&j, "succeeded"), Some(2));
+    assert_eq!(json::extract_u64_field(&j, "landed"), Some(2));
+
+    let marks = fs::read_to_string(&mark_log).unwrap();
+    assert!(marks.contains("mark L-1 in_progress"), "marks:\n{marks}");
+    assert!(marks.contains("mark L-2 in_progress"), "marks:\n{marks}");
+    assert!(marks.contains("mark L-1 done --commit"), "marks:\n{marks}");
+    assert!(marks.contains("mark L-2 done --commit"), "marks:\n{marks}");
+}
+
+#[cfg(unix)]
+#[test]
+fn run_adversarial_dirty_check_gate_noisy_output_grandchild_reap_and_parallel_8() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = TestRepo::new("adv-runner");
+    let flow_bin = bin_path();
+
+    // Seed a passing `ok.txt = GOOD` commit and Merkle check so stale base HEAD would pass!
+    let cfg_path = fx.repo.join(".yylo").join("flow.toml");
+    let mut cfg_src = fs::read_to_string(&cfg_path).unwrap();
+    cfg_src.push_str(
+        "\n[[check]]\nid = \"verify-good\"\ncwd = \".\"\nargv = [\"sh\", \"-c\", \"grep -qx GOOD ok.txt\"]\ninput_paths = [\"ok.txt\"]\ntimeout_secs = 30\n",
+    );
+    fs::write(&cfg_path, cfg_src).unwrap();
+    fs::write(fx.repo.join("ok.txt"), "GOOD\n").unwrap();
+    run_git(&fx.repo, &["add", ".yylo/flow.toml", "ok.txt"]);
+    run_git(&fx.repo, &["commit", "-m", "add passing check baseline"]);
+    run_git(&fx.repo, &["branch", "-f", "target", "main"]);
+
+    // 1. Dirty worktree + `check = true` + `task = "..."` MUST FAIL (never falsely pass on stale HEAD!).
+    let dirty_wf = fx.root.join("dirty-check.toml");
+    fs::write(
+        &dirty_wf,
+        r#"
+name = "dirty-check-gate"
+
+[[step]]
+id = "mutate_uncommitted"
+task = "T-DIRTY-WF"
+check = true
+cmd = "echo BAD > ok.txt"
+"#,
+    )
+    .unwrap();
+    let out_dirty = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--workflow",
+            &dirty_wf.display().to_string(),
+            "--no-hydrate",
+            "--json",
+        ],
+    );
+    assert!(
+        !out_dirty.status.success(),
+        "dirty worktree with check=true must fail!\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_dirty.stdout),
+        String::from_utf8_lossy(&out_dirty.stderr)
+    );
+    let j_dirty = assert_single_json_object(&out_dirty.stdout);
+    assert_eq!(json::extract_bool_field(&j_dirty, "ok"), Some(false));
+    let dirty_err = json::extract_string_field(&j_dirty, "error").unwrap_or_default();
+    assert!(
+        dirty_err.contains("uncommitted"),
+        "expected uncommitted changes refusal, got: {dirty_err}"
+    );
+
+    // 2. Stale ready ref + dirty worktree on `--land` MUST FAIL (never land stale ready ref!).
+    let out_seed = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-STALE",
+            "--max-turns",
+            "1",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            "echo v1 > stale.txt && git add stale.txt && git commit -q -m v1",
+        ],
+    );
+    assert!(out_seed.status.success());
+    let out_stale_dirty = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-STALE",
+            "--max-turns",
+            "1",
+            "--land",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            "echo uncommitted > stale.txt",
+        ],
+    );
+    assert!(
+        !out_stale_dirty.status.success(),
+        "dirty final turn with --land must NOT land stale ready ref"
+    );
+    let j_stale = assert_single_json_object(&out_stale_dirty.stdout);
+    assert_eq!(json::extract_u64_field(&j_stale, "landed"), Some(0));
+
+    // 3. Noisy stdout flood (~2 MiB) bounded tail capture without OOM; log contains tail sentinel.
+    let noisy_wf = fx.root.join("noisy.toml");
+    fs::write(
+        &noisy_wf,
+        r#"
+name = "noisy-tail"
+
+[[step]]
+id = "flood"
+cmd = "yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef | head -n 35000; echo FINAL_TAIL_SENTINEL"
+"#,
+    )
+    .unwrap();
+    let out_noisy = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &["task", "run", "--workflow", &noisy_wf.display().to_string(), "--json"],
+    );
+    assert!(
+        out_noisy.status.success(),
+        "noisy flood step failed: {}",
+        String::from_utf8_lossy(&out_noisy.stderr)
+    );
+    let j_noisy = assert_single_json_object(&out_noisy.stdout);
+    let noisy_log = json::extract_string_field(&j_noisy, "log_path").unwrap();
+    let log_meta = fs::metadata(&noisy_log).unwrap();
+    assert!(
+        log_meta.len() <= 270 * 1024,
+        "step log must be bounded to ~256 KiB, got {} bytes",
+        log_meta.len()
+    );
+    let log_text = fs::read_to_string(&noisy_log).unwrap();
+    assert!(log_text.contains("stdout truncated"));
+    assert!(log_text.contains("FINAL_TAIL_SENTINEL"));
+
+    // 4. Grandchild reaping on timeout + non-hanging pipe collection on leaked background child.
+    let gpid_file = fx.root.join("grandchild.pid");
+    let timeout_cmd = format!(
+        "sleep 30 & echo $! > '{}' ; wait",
+        gpid_file.display()
+    );
+    let t_to = Instant::now();
+    let out_gto = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "T-GRANDCHILD-TO",
+            "--max-turns",
+            "1",
+            "--timeout",
+            "1",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            &timeout_cmd,
+        ],
+    );
+    assert!(!out_gto.status.success());
+    assert!(
+        t_to.elapsed() < Duration::from_secs(12),
+        "grandchild timeout took too long: {:?}",
+        t_to.elapsed()
+    );
+    if let Ok(raw_pid) = fs::read_to_string(&gpid_file) {
+        if let Ok(gpid) = raw_pid.trim().parse::<i32>() {
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            let mut dead = false;
+            for _ in 0..30 {
+                // SAFETY: `kill(pid, 0)` probes liveness without sending a signal.
+                if unsafe { kill(gpid, 0) } != 0 {
+                    dead = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(dead, "timed-out grandchild PID {gpid} must be reaped!");
+        }
+    }
+
+    // Background child inheriting stdout/stderr while parent exits 0 must NOT hang 15s.
+    let leaked_wf = fx.root.join("leaked-pipe.toml");
+    let leaked_pid = fx.root.join("leaked.pid");
+    fs::write(
+        &leaked_wf,
+        format!(
+            "name = \"leaked\"\n[[step]]\nid = \"bg\"\ncmd = \"echo quick-ok; (sleep 15 & echo $! > '{}')\"\n",
+            leaked_pid.display()
+        ),
+    )
+    .unwrap();
+    let t_leak = Instant::now();
+    let out_leak = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &["task", "run", "--workflow", &leaked_wf.display().to_string(), "--json"],
+    );
+    let leak_elapsed = t_leak.elapsed();
+    if let Ok(raw_pid) = fs::read_to_string(&leaked_pid) {
+        if let Ok(pid) = raw_pid.trim().parse::<i32>() {
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            unsafe {
+                let _ = kill(pid, 9);
+            }
+        }
+    }
+    assert!(
+        out_leak.status.success(),
+        "leaked-pipe step failed: {}",
+        String::from_utf8_lossy(&out_leak.stderr)
+    );
+    assert!(
+        leak_elapsed < Duration::from_secs(5),
+        "leaked pipe FD hung instead of returning after grace period: {leak_elapsed:?}"
+    );
+
+    // 5. High parallelism (`--parallel 8`) across 8 tasks with `--land` (worktree + CAS stress!).
+    let par8_cmd = r#"
+echo "p8 $YYLO_TASK_ID" > "${YYLO_TASK_ID}.txt"
+git add "${YYLO_TASK_ID}.txt"
+git commit -q -m "p8 ${YYLO_TASK_ID}"
+"#;
+    let out_p8 = fx.cmd(
+        &flow_bin,
+        &fx.repo,
+        &[
+            "task",
+            "run",
+            "--tasks",
+            "P1,P2,P3,P4,P5,P6,P7,P8",
+            "--parallel",
+            "8",
+            "--land",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            par8_cmd,
+        ],
+    );
+    assert!(
+        out_p8.status.success(),
+        "8-way parallel run --land failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_p8.stdout),
+        String::from_utf8_lossy(&out_p8.stderr)
+    );
+    let j_p8 = assert_single_json_object(&out_p8.stdout);
+    assert_eq!(json::extract_u64_field(&j_p8, "succeeded"), Some(8));
+    assert_eq!(json::extract_u64_field(&j_p8, "landed"), Some(8));
+    for i in 1..=8 {
+        let id = format!("P{i}");
+        let content = run_git(&fx.repo, &["show", &format!("refs/heads/target:{id}.txt")]);
+        assert_eq!(content, format!("p8 {id}"));
+    }
+
+    // 6. `--tag` double-claim skip (holding `run-L-LOCKED.lock`) + SIGTERM status rollback to `todo`.
+    let ctx = git::discover_repo(&fx.repo).unwrap();
+    let locks_dir = ctx.flow_dir.join("locks");
+    lock::create_private_dir_all(&locks_dir).unwrap();
+    let _held_claim = lock::try_acquire_lock(&locks_dir.join("run-L-LOCKED.lock"))
+        .unwrap()
+        .expect("lock L-LOCKED");
+
+    let mock_bin_dir = fx.root.join("mock-yl-bin");
+    fs::create_dir_all(&mock_bin_dir).unwrap();
+    let mark_log = fx.root.join("tag-marks.log");
+    let mock_yl = mock_bin_dir.join("yl");
+    fs::write(
+        &mock_yl,
+        format!(
+            r#"#!/bin/sh
+if [ "$1" = "ready" ]; then
+  printf '{{"count":2,"records":[{{"id":"L-LOCKED","status":"todo","title":"Locked"}},{{"id":"L-FREE","status":"todo","title":"Free"}}]}}'
+  exit 0
+elif [ "$1" = "mark" ]; then
+  echo "$@" >> "{}"
+  exit 0
+fi
+exit 1
+"#,
+            mark_log.display()
+        ),
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&mock_yl).unwrap().permissions();
+    perms.set_mode(0o700);
+    fs::set_permissions(&mock_yl, perms).unwrap();
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{orig_path}", mock_bin_dir.display());
+    let out_claim = Command::new(&flow_bin)
+        .current_dir(&fx.repo)
+        .args([
+            "task",
+            "run",
+            "--tag",
+            "batch",
+            "--parallel",
+            "2",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            "echo free > free.txt && git add free.txt && git commit -q -m free",
+        ])
+        .env("PATH", &new_path)
+        .env_remove("YYLO_LEDGER_BIN")
+        .env("YYLO_STATE_DIR", &fx.state_dir)
+        .env("GIT_AUTHOR_NAME", "Integration Tester")
+        .env("GIT_AUTHOR_EMAIL", "it@example.com")
+        .env("GIT_COMMITTER_NAME", "Integration Tester")
+        .env("GIT_COMMITTER_EMAIL", "it@example.com")
+        .output()
+        .expect("spawn tag claim test");
+    assert!(
+        out_claim.status.success(),
+        "tag run with 1 locked + 1 free should succeed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out_claim.stdout),
+        String::from_utf8_lossy(&out_claim.stderr)
+    );
+    let j_claim = assert_single_json_object(&out_claim.stdout);
+    assert_eq!(json::extract_u64_field(&j_claim, "succeeded"), Some(1));
+    assert_eq!(json::extract_u64_field(&j_claim, "skipped"), Some(1));
+    let marks = fs::read_to_string(&mark_log).unwrap();
+    assert!(
+        !marks.contains("L-LOCKED"),
+        "already-claimed L-LOCKED must NOT have its ledger status mutated:\n{marks}"
+    );
+    assert!(marks.contains("mark L-FREE in_progress"));
+    assert!(marks.contains("mark L-FREE done"));
+    drop(_held_claim);
+
+    // SIGTERM on running `--tag` task rolls back Ledger status from `in_progress` back to `todo`!
+    let _ = fs::remove_file(&mark_log);
+    let ready_marker = fx.root.join("sigterm-ready");
+    let mut sig_child = Command::new(&flow_bin)
+        .current_dir(&fx.repo)
+        .args([
+            "task",
+            "run",
+            "--tag",
+            "batch",
+            "--limit",
+            "1",
+            "--parallel",
+            "1",
+            "--no-hydrate",
+            "--skip-checks",
+            "--json",
+            "--cmd",
+            &format!("touch '{}' && sleep 30", ready_marker.display()),
+        ])
+        .env("PATH", &new_path)
+        .env_remove("YYLO_LEDGER_BIN")
+        .env("YYLO_STATE_DIR", &fx.state_dir)
+        .env("GIT_AUTHOR_NAME", "Integration Tester")
+        .env("GIT_AUTHOR_EMAIL", "it@example.com")
+        .env("GIT_COMMITTER_NAME", "Integration Tester")
+        .env("GIT_COMMITTER_EMAIL", "it@example.com")
+        .spawn()
+        .expect("spawn sigterm test");
+
+    let wait_t = Instant::now();
+    while !ready_marker.exists() && wait_t.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(ready_marker.exists(), "child task never started");
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        unsafe {
+            let _ = kill(sig_child.id() as i32, 15);
+        }
+    }
+    let sig_status = sig_child.wait().expect("wait sigterm child");
+    assert!(!sig_status.success(), "cancelled run must exit non-zero");
+    let sig_marks = fs::read_to_string(&mark_log).unwrap_or_default();
+    assert!(
+        sig_marks.contains("mark L-LOCKED in_progress"),
+        "expected in_progress mark:\n{sig_marks}"
+    );
+    assert!(
+        sig_marks.contains("mark L-LOCKED todo"),
+        "SIGTERM cancellation must roll back ledger status to todo instead of stale in_progress/blocked:\n{sig_marks}"
+    );
+    assert!(
+        !sig_marks.contains("mark L-LOCKED blocked"),
+        "SIGTERM cancellation must NOT mark task blocked:\n{sig_marks}"
+    );
+}

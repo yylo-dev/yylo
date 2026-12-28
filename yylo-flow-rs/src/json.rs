@@ -26,7 +26,19 @@ pub fn escape(s: &str) -> String {
 }
 
 pub fn extract_string_field(json: &str, key: &str) -> Option<String> {
-    let raw = find_field_value(json, key)?;
+    let raw = find_field_value(json, key, false)?;
+    let bytes = raw.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let (decoded, _) = parse_json_string(raw, 0)?;
+    Some(decoded)
+}
+
+/// Strictly extracts a string field from the top-level JSON object (`depth == 1`) only,
+/// never falling back into nested objects (e.g. `provenance`).
+pub fn extract_top_level_string_field(json: &str, key: &str) -> Option<String> {
+    let raw = find_field_value(json, key, true)?;
     let bytes = raw.as_bytes();
     if bytes.first() != Some(&b'"') {
         return None;
@@ -36,7 +48,7 @@ pub fn extract_string_field(json: &str, key: &str) -> Option<String> {
 }
 
 pub fn extract_bool_field(json: &str, key: &str) -> Option<bool> {
-    let raw = find_field_value(json, key)?;
+    let raw = find_field_value(json, key, false)?;
     if let Some(rest) = raw.strip_prefix("true") {
         if is_value_boundary(rest) {
             return Some(true);
@@ -51,13 +63,13 @@ pub fn extract_bool_field(json: &str, key: &str) -> Option<bool> {
 }
 
 pub fn extract_i64_field(json: &str, key: &str) -> Option<i64> {
-    let raw = find_field_value(json, key)?;
+    let raw = find_field_value(json, key, false)?;
     let num = take_int_token(raw, true)?;
     num.parse::<i64>().ok()
 }
 
 pub fn extract_u64_field(json: &str, key: &str) -> Option<u64> {
-    let raw = find_field_value(json, key)?;
+    let raw = find_field_value(json, key, false)?;
     let num = take_int_token(raw, false)?;
     num.parse::<u64>().ok()
 }
@@ -314,9 +326,9 @@ enum Container {
 }
 
 /// Finds the value slice starting at the first non-whitespace byte after `:`
-/// for object key `key`. Prefers depth-1 (top-level object) matches, falling
-/// back to the first nested object key match.
-fn find_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+/// for object key `key`. When `top_level_only` is true, only matches depth-1
+/// keys; otherwise prefers depth-1 matches and falls back to the first nested match.
+fn find_field_value<'a>(json: &'a str, key: &str, top_level_only: bool) -> Option<&'a str> {
     let bytes = json.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -366,7 +378,7 @@ fn find_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
                             if stack.len() == 1 {
                                 return Some(val_slice);
                             }
-                            if nested_match.is_none() {
+                            if !top_level_only && nested_match.is_none() {
                                 nested_match = Some(val_slice);
                             }
                         }
@@ -388,7 +400,11 @@ fn find_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
         }
     }
 
-    nested_match
+    if top_level_only {
+        None
+    } else {
+        nested_match
+    }
 }
 
 fn skip_ws(bytes: &[u8], mut i: usize) -> usize {

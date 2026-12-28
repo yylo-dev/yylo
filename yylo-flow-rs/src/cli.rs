@@ -14,6 +14,7 @@ use crate::ledger;
 use crate::lock;
 use crate::merge;
 use crate::receipt;
+use crate::runner;
 use crate::types::{
     FlowConfig, FlowSurface, HydrateOutcome, MergeOutcomeKind, MergeResult, PairwiseConflict,
     RepoContext, TaskLifecycleState, WorktreeInfo, VERSION,
@@ -152,6 +153,7 @@ fn dispatch_flow(
         }
         "start" => cmd_start(surface, rest, cwd, json_mode),
         "finish" => cmd_finish(surface, rest, cwd, json_mode),
+        "run" => runner::cmd_run(surface, rest, cwd, json_mode),
         "status" => cmd_status(surface, rest, cwd, json_mode),
         "land" => cmd_land(surface, rest, cwd, json_mode),
         "review" | "preview" => cmd_review(surface, rest, cwd, json_mode),
@@ -175,6 +177,7 @@ fn dispatch_task(
     match cmd {
         "start" => cmd_start(surface, rest, cwd, json_mode),
         "finish" => cmd_finish(surface, rest, cwd, json_mode),
+        "run" => runner::cmd_run(surface, rest, cwd, json_mode),
         "status" => cmd_status(surface, rest, cwd, json_mode),
         "provenance" => cmd_provenance(surface, rest, cwd, json_mode),
         "clean" | "cleanup" => cmd_clean(surface, rest, cwd, json_mode),
@@ -229,7 +232,7 @@ fn dispatch_merge(
 // Command 1: task start <id> [--base <ref>] [--no-hydrate] [--json]
 // ---------------------------------------------------------------------------
 
-fn append_sparse_paths(raw: &str, dest: &mut Vec<String>) -> Result<(), String> {
+pub(crate) fn append_sparse_paths(raw: &str, dest: &mut Vec<String>) -> Result<(), String> {
     for piece in raw.split(',') {
         let clean = git::validate_sparse_path(piece)?;
         if !dest.contains(&clean) {
@@ -324,27 +327,99 @@ fn cmd_start(
             surface.as_str()
         )
     })?;
-    let task_id = lock::validate_task_id(&task_id)?;
 
-    let started = Instant::now();
     let ctx = git::discover_repo(cwd)?;
     let cfg = config::load_config(&ctx)?;
+    let res = start_task_in_process(
+        &ctx,
+        &cfg,
+        &task_id,
+        base_ref.as_deref(),
+        &sparse_paths,
+        no_hydrate,
+        rerere_flag,
+        no_rerere,
+    )?;
+
+    if json_mode {
+        let hydrate_json = format_hydrate_outcomes_json(&res.hydrate_outcomes);
+        println!(
+            "{{\"task\":{},\"worktree\":{},\"branch\":{},\"base_sha\":{},\"sparse_paths\":{},\"hydrated\":{},\"reused\":{},\"ledger_projected\":{},\"hydrate_results\":{},\"duration_ms\":{}}}",
+            json::escape(&res.task_id),
+            json::escape(&res.worktree.display().to_string()),
+            json::escape(&res.branch),
+            json::escape(&res.base_sha),
+            jstr_vec(&res.sparse_paths),
+            res.hydrated,
+            res.reused,
+            res.ledger_projected,
+            hydrate_json,
+            res.duration_ms,
+        );
+    } else {
+        println!(
+            "TASK {} {}",
+            res.task_id,
+            if res.reused { "reused" } else { "started" }
+        );
+        println!("  worktree: {}", res.worktree.display());
+        println!("  branch:   {}", res.branch);
+        println!("  base:     {}", short_sha(&res.base_sha));
+        if !res.sparse_paths.is_empty() {
+            println!("  sparse:   {}", res.sparse_paths.join(", "));
+        }
+        println!(
+            "  hydrated: {} ({} spec(s))",
+            if res.hydrated { "yes" } else { "skipped" },
+            res.hydrate_outcomes.len()
+        );
+        println!("  elapsed:  {} ms", res.duration_ms);
+    }
+    Ok(0)
+}
+
+pub(crate) struct StartedTask {
+    pub task_id: String,
+    pub worktree: PathBuf,
+    pub branch: String,
+    pub base_sha: String,
+    pub sparse_paths: Vec<String>,
+    pub hydrated: bool,
+    pub reused: bool,
+    pub ledger_projected: bool,
+    pub hydrate_outcomes: Vec<HydrateOutcome>,
+    pub duration_ms: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_task_in_process(
+    ctx: &RepoContext,
+    cfg: &FlowConfig,
+    raw_task_id: &str,
+    base_ref: Option<&str>,
+    initial_sparse_paths: &[String],
+    no_hydrate: bool,
+    rerere_flag: bool,
+    no_rerere: bool,
+) -> Result<StartedTask, String> {
+    let task_id = lock::validate_task_id(raw_task_id)?;
+    let mut sparse_paths = initial_sparse_paths.to_vec();
+    let started = Instant::now();
 
     let locks_dir = ctx.flow_dir.join("locks");
     lock::create_private_dir_all(&locks_dir)?;
     let _task_lock = lock::acquire_lock(&locks_dir.join(format!("{task_id}.lock")))?;
 
-    let base_sha = resolve_base_sha(&ctx, &cfg, base_ref.as_deref())?;
-    let branch = merge::task_branch_name(&cfg, &task_id);
+    let base_sha = resolve_base_sha(ctx, cfg, base_ref)?;
+    let branch = merge::task_branch_name(cfg, &task_id);
     let full_branch_ref = format!("refs/heads/{branch}");
-    let expected_wt = merge::task_worktree_path(&ctx, &cfg, &task_id);
+    let expected_wt = merge::task_worktree_path(ctx, cfg, &task_id);
 
     let existing_wts = git::worktree_list(&ctx.git_common_dir)?;
     let matched_wt = find_task_worktree(&existing_wts, &expected_wt, &branch);
     let (wt_path, reused) = match matched_wt {
         Some(wt) if !wt.prunable && wt.path.join(".git").exists() => (wt.path.clone(), true),
         Some(wt) => {
-            // Registered worktree was deleted on disk -> unlock only if locked by this exact task.
             if git::is_yylo_locked_for_task(wt, &task_id) && !wt.path.exists() {
                 let _ = git::worktree_unlock(&ctx.git_common_dir, &wt.path);
             }
@@ -377,8 +452,6 @@ fn cmd_start(
                 &sparse_paths,
             )?;
         }
-        // Protect active task worktrees from accidental `git worktree prune` / IDE cleanup.
-        // Roll back newly created worktree (and newly created branch) if locking fails.
         if let Err(e) = git::worktree_lock(&ctx.git_common_dir, &wt_path, &format!("yylo:{task_id}"))
         {
             let _ = git::worktree_remove_force_scratch(&ctx.git_common_dir, &wt_path);
@@ -420,49 +493,26 @@ fn cmd_start(
     let hydrate_outcomes: Vec<HydrateOutcome> = if no_hydrate || cfg.hydrates.is_empty() {
         Vec::new()
     } else {
-        hydrate::hydrate_worktree(&ctx, &cfg, &wt_path)?
+        hydrate::hydrate_worktree(ctx, cfg, &wt_path)?
     };
     let hydrated = !no_hydrate;
 
     let ledger_projected =
-        ledger::mark_task_status(&ctx, &task_id, "in_progress", None).unwrap_or(false);
+        ledger::mark_task_status(ctx, &task_id, "in_progress", None).unwrap_or(false);
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    if json_mode {
-        let hydrate_json = format_hydrate_outcomes_json(&hydrate_outcomes);
-        println!(
-            "{{\"task\":{},\"worktree\":{},\"branch\":{},\"base_sha\":{},\"sparse_paths\":{},\"hydrated\":{},\"reused\":{},\"ledger_projected\":{},\"hydrate_results\":{},\"duration_ms\":{}}}",
-            json::escape(&task_id),
-            json::escape(&wt_path.display().to_string()),
-            json::escape(&branch),
-            json::escape(&base_sha),
-            jstr_vec(&sparse_paths),
-            hydrated,
-            reused,
-            ledger_projected,
-            hydrate_json,
-            duration_ms,
-        );
-    } else {
-        println!(
-            "TASK {} {}",
-            task_id,
-            if reused { "reused" } else { "started" }
-        );
-        println!("  worktree: {}", wt_path.display());
-        println!("  branch:   {branch}");
-        println!("  base:     {}", short_sha(&base_sha));
-        if !sparse_paths.is_empty() {
-            println!("  sparse:   {}", sparse_paths.join(", "));
-        }
-        println!(
-            "  hydrated: {} ({} spec(s))",
-            if hydrated { "yes" } else { "skipped" },
-            hydrate_outcomes.len()
-        );
-        println!("  elapsed:  {duration_ms} ms");
-    }
-    Ok(0)
+    Ok(StartedTask {
+        task_id,
+        worktree: wt_path,
+        branch,
+        base_sha,
+        sparse_paths,
+        hydrated,
+        reused,
+        ledger_projected,
+        hydrate_outcomes,
+        duration_ms,
+    })
 }
 
 fn resolve_base_sha(
@@ -541,37 +591,173 @@ fn cmd_finish(
             surface.as_str()
         )
     })?;
-    let task_id = lock::validate_task_id(&task_id)?;
 
-    let started = Instant::now();
     let ctx = git::discover_repo(cwd)?;
     let cfg = config::load_config(&ctx)?;
+
+    match finish_task_in_process(&ctx, &cfg, &task_id, skip_checks)? {
+        FinishOutcome::Refused {
+            task_id,
+            worktree,
+            reason,
+        } => finish_refuse(&task_id, &reason, worktree.as_deref(), json_mode),
+        FinishOutcome::ChecksFailed {
+            task_id,
+            tip,
+            risk_level,
+            recommended_reviews,
+            changed_files_count,
+            checks_ran,
+            checks_cached,
+            checks_failed,
+            failure_summary,
+            log_path,
+            duration_ms,
+        } => {
+            if json_mode {
+                println!(
+                    "{{\"task\":{},\"ready\":false,\"tip\":{},\"risk_level\":{},\"recommended_reviews\":{},\"changed_files_count\":{},\"checks_ran\":{},\"checks_cached\":{},\"checks_failed\":{},\"failure_summary\":{},\"log_path\":{},\"duration_ms\":{}}}",
+                    json::escape(&task_id),
+                    json::escape(&tip),
+                    json::escape(risk_level),
+                    recommended_reviews,
+                    changed_files_count,
+                    checks_ran,
+                    checks_cached,
+                    checks_failed,
+                    json::escape(&failure_summary),
+                    jopt(log_path.as_deref()),
+                    duration_ms,
+                );
+            } else {
+                eprintln!("FAIL task {task_id}: {failure_summary}");
+                if let Some(lp) = log_path {
+                    eprintln!("  log: {lp}");
+                }
+            }
+            Ok(1)
+        }
+        FinishOutcome::Ready {
+            task_id,
+            already_merged,
+            tip,
+            worktree,
+            risk_level,
+            recommended_reviews,
+            changed_files_count,
+            checks_ran,
+            checks_cached,
+            duration_ms,
+        } => {
+            if json_mode {
+                println!(
+                    "{{\"task\":{},\"ready\":true,\"already_merged\":{},\"tip\":{},\"target\":{},\"worktree\":{},\"risk_level\":{},\"recommended_reviews\":{},\"changed_files_count\":{},\"checks_ran\":{},\"checks_cached\":{},\"duration_ms\":{}}}",
+                    json::escape(&task_id),
+                    already_merged,
+                    json::escape(&tip),
+                    json::escape(&cfg.target),
+                    json::escape(&worktree.display().to_string()),
+                    json::escape(risk_level),
+                    recommended_reviews,
+                    changed_files_count,
+                    checks_ran,
+                    checks_cached,
+                    duration_ms,
+                );
+            } else {
+                println!(
+                    "READY {} ({}) risk: {} ({} review(s), {} file(s)) checks: {} ran, {} cached ({} ms)",
+                    task_id,
+                    short_sha(&tip),
+                    risk_level,
+                    recommended_reviews,
+                    changed_files_count,
+                    checks_ran,
+                    checks_cached,
+                    duration_ms
+                );
+                if already_merged {
+                    println!("  note: commit is already an ancestor of {}", cfg.target);
+                }
+            }
+            Ok(0)
+        }
+    }
+}
+
+pub(crate) enum FinishOutcome {
+    Ready {
+        task_id: String,
+        already_merged: bool,
+        tip: String,
+        worktree: PathBuf,
+        risk_level: &'static str,
+        recommended_reviews: usize,
+        changed_files_count: usize,
+        checks_ran: usize,
+        checks_cached: usize,
+        duration_ms: u64,
+    },
+    ChecksFailed {
+        task_id: String,
+        tip: String,
+        risk_level: &'static str,
+        recommended_reviews: usize,
+        changed_files_count: usize,
+        checks_ran: usize,
+        checks_cached: usize,
+        checks_failed: usize,
+        failure_summary: String,
+        log_path: Option<String>,
+        duration_ms: u64,
+    },
+    Refused {
+        task_id: String,
+        worktree: Option<PathBuf>,
+        reason: String,
+    },
+}
+
+pub(crate) fn finish_task_in_process(
+    ctx: &RepoContext,
+    cfg: &FlowConfig,
+    raw_task_id: &str,
+    skip_checks: bool,
+) -> Result<FinishOutcome, String> {
+    let task_id = lock::validate_task_id(raw_task_id)?;
+    let started = Instant::now();
 
     let locks_dir = ctx.flow_dir.join("locks");
     lock::create_private_dir_all(&locks_dir)?;
     let _task_lock = lock::acquire_lock(&locks_dir.join(format!("{task_id}.lock")))?;
 
-    let branch = merge::task_branch_name(&cfg, &task_id);
-    let expected_wt = merge::task_worktree_path(&ctx, &cfg, &task_id);
+    let branch = merge::task_branch_name(cfg, &task_id);
+    let expected_wt = merge::task_worktree_path(ctx, cfg, &task_id);
     let worktrees = git::worktree_list(&ctx.git_common_dir)?;
     let wt_path = match find_task_worktree(&worktrees, &expected_wt, &branch) {
         Some(wt) if !wt.prunable && wt.path.exists() => wt.path.clone(),
         _ if expected_wt.join(".git").exists() => expected_wt,
         _ => {
-            let msg = format!(
-                "worktree not found for task '{task_id}' (expected {}); run start first",
-                expected_wt.display()
-            );
-            return finish_refuse(&task_id, &msg, None, json_mode);
+            return Ok(FinishOutcome::Refused {
+                task_id: task_id.clone(),
+                worktree: None,
+                reason: format!(
+                    "worktree not found for task '{task_id}' (expected {}); run start first",
+                    expected_wt.display()
+                ),
+            });
         }
     };
 
     if !git::is_worktree_clean(&wt_path)? {
-        let msg = format!(
-            "worktree {} has uncommitted changes; commit or discard before finishing",
-            wt_path.display()
-        );
-        return finish_refuse(&task_id, &msg, Some(&wt_path), json_mode);
+        return Ok(FinishOutcome::Refused {
+            task_id,
+            worktree: Some(wt_path.clone()),
+            reason: format!(
+                "worktree {} has uncommitted changes; commit or discard before finishing",
+                wt_path.display()
+            ),
+        });
     }
 
     let tip = merge::worktree_head_oid(&wt_path)?
@@ -581,22 +767,28 @@ fn cmd_finish(
         .ok_or_else(|| format!("target ref '{}' does not exist", cfg.target))?;
 
     if tip == target_sha {
-        let msg = format!(
-            "task '{task_id}' has no commits ahead of target '{}' ({})",
-            cfg.target,
-            short_sha(&target_sha)
-        );
-        return finish_refuse(&task_id, &msg, Some(&wt_path), json_mode);
+        return Ok(FinishOutcome::Refused {
+            task_id: task_id.clone(),
+            worktree: Some(wt_path),
+            reason: format!(
+                "task '{task_id}' has no commits ahead of target '{}' ({})",
+                cfg.target,
+                short_sha(&target_sha)
+            ),
+        });
     }
 
     let base_ref_sha = git::rev_parse(&ctx.git_common_dir, &merge::base_ref(&task_id))?;
     if let Some(ref base_sha) = base_ref_sha {
         if tip == *base_sha {
-            let msg = format!(
-                "task '{task_id}' has no commits since start (HEAD equals base commit {})",
-                short_sha(base_sha)
-            );
-            return finish_refuse(&task_id, &msg, Some(&wt_path), json_mode);
+            return Ok(FinishOutcome::Refused {
+                task_id: task_id.clone(),
+                worktree: Some(wt_path),
+                reason: format!(
+                    "task '{task_id}' has no commits since start (HEAD equals base commit {})",
+                    short_sha(base_sha)
+                ),
+            });
         }
     }
 
@@ -619,7 +811,7 @@ fn cmd_finish(
     } else {
         let tip_tree = merge::commit_tree_oid(&ctx.git_common_dir, &tip)?;
         let summary = receipt::run_and_record_checks(
-            &ctx,
+            ctx,
             &wt_path,
             &tip_tree,
             &cfg.checks,
@@ -631,80 +823,47 @@ fn cmd_finish(
                 .receipts
                 .iter()
                 .find(|r| !r.passed && !r.log_path.is_empty())
-                .map(|r| r.log_path.as_str());
-            let fail_msg = summary
+                .map(|r| r.log_path.clone());
+            let failure_summary = summary
                 .failure_summary
                 .unwrap_or_else(|| "one or more validation checks failed".to_string());
-            let duration_ms = started.elapsed().as_millis() as u64;
-            if json_mode {
-                println!(
-                    "{{\"task\":{},\"ready\":false,\"tip\":{},\"risk_level\":{},\"recommended_reviews\":{},\"changed_files_count\":{},\"checks_ran\":{},\"checks_cached\":{},\"checks_failed\":{},\"failure_summary\":{},\"log_path\":{},\"duration_ms\":{}}}",
-                    json::escape(&task_id),
-                    json::escape(&tip),
-                    json::escape(risk_level),
-                    recommended_reviews,
-                    changed_files_count,
-                    summary.ran,
-                    summary.cached,
-                    summary.failed,
-                    json::escape(&fail_msg),
-                    jopt(log_path),
-                    duration_ms,
-                );
-            } else {
-                eprintln!("FAIL task {task_id}: {fail_msg}");
-                if let Some(lp) = log_path {
-                    eprintln!("  log: {lp}");
-                }
-            }
-            return Ok(1);
+            return Ok(FinishOutcome::ChecksFailed {
+                task_id,
+                tip,
+                risk_level,
+                recommended_reviews,
+                changed_files_count,
+                checks_ran: summary.ran,
+                checks_cached: summary.cached,
+                checks_failed: summary.failed,
+                failure_summary,
+                log_path,
+                duration_ms: started.elapsed().as_millis() as u64,
+            });
         }
         (summary.ran, summary.cached)
     };
 
-    // Atomically publish ready ref and clear any stale conflict/merged refs.
     merge::set_ref_overwrite(&ctx.git_common_dir, &merge::ready_ref(&task_id), &tip)?;
     let _ = git::delete_ref(&ctx.git_common_dir, &merge::conflict_ref(&task_id));
     if !already_merged {
         let _ = git::delete_ref(&ctx.git_common_dir, &merge::merged_ref(&task_id));
     }
 
-    // Wake speculative auto-lander daemon (non-blocking, <0.05 ms if not running).
-    daemon::notify_daemon_nonblocking(&ctx);
+    daemon::notify_daemon_nonblocking(ctx);
 
-    let duration_ms = started.elapsed().as_millis() as u64;
-    if json_mode {
-        println!(
-            "{{\"task\":{},\"ready\":true,\"already_merged\":{},\"tip\":{},\"target\":{},\"worktree\":{},\"risk_level\":{},\"recommended_reviews\":{},\"changed_files_count\":{},\"checks_ran\":{},\"checks_cached\":{},\"duration_ms\":{}}}",
-            json::escape(&task_id),
-            already_merged,
-            json::escape(&tip),
-            json::escape(&cfg.target),
-            json::escape(&wt_path.display().to_string()),
-            json::escape(risk_level),
-            recommended_reviews,
-            changed_files_count,
-            checks_ran,
-            checks_cached,
-            duration_ms,
-        );
-    } else {
-        println!(
-            "READY {} ({}) risk: {} ({} review(s), {} file(s)) checks: {} ran, {} cached ({} ms)",
-            task_id,
-            short_sha(&tip),
-            risk_level,
-            recommended_reviews,
-            changed_files_count,
-            checks_ran,
-            checks_cached,
-            duration_ms
-        );
-        if already_merged {
-            println!("  note: commit is already an ancestor of {}", cfg.target);
-        }
-    }
-    Ok(0)
+    Ok(FinishOutcome::Ready {
+        task_id,
+        already_merged,
+        tip,
+        worktree: wt_path,
+        risk_level,
+        recommended_reviews,
+        changed_files_count,
+        checks_ran,
+        checks_cached,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
 }
 
 fn finish_refuse(
@@ -2221,7 +2380,7 @@ fn extract_task_id_from_worktree(
     None
 }
 
-fn parse_format_flag(fmt: &str) -> Result<bool, String> {
+pub(crate) fn parse_format_flag(fmt: &str) -> Result<bool, String> {
     match fmt.to_ascii_lowercase().as_str() {
         "json" => Ok(true),
         "text" | "table" | "human" => Ok(false),
@@ -2231,7 +2390,7 @@ fn parse_format_flag(fmt: &str) -> Result<bool, String> {
     }
 }
 
-fn short_sha(sha: &str) -> &str {
+pub(crate) fn short_sha(sha: &str) -> &str {
     if sha.len() > 12 {
         &sha[..12]
     } else {
@@ -2311,6 +2470,7 @@ fn print_root_help(surface: FlowSurface) {
                  COMMANDS:\n\
                  \tstart <id>      Create or reuse a task worktree (optional --paths sparse-checkout)\n\
                  \tfinish <id>     Verify clean worktree, run checks, and queue refs/yylo/ready/<id>\n\
+                 \trun             Run single-task loop, parallel task pool, or TOML DAG workflow\n\
                  \tstatus [<id>]   Inspect task states, risk levels, and --conflicts radar\n\
                  \tprovenance <id> Read immutable Git provenance note for a task or commit\n\
                  \tclean           Safely preview or remove clean, merged task worktrees\n\
@@ -2349,11 +2509,12 @@ fn print_root_help(surface: FlowSurface) {
                  \n\
                  USAGE:\n\
                  \tyylo-flow <task|merge> <SUBCOMMAND> [OPTIONS]\n\
-                 \tyylo-flow <start|finish|status|land|clean|doctor> [OPTIONS]\n\
+                 \tyylo-flow <start|finish|run|status|land|clean|doctor> [OPTIONS]\n\
                  \n\
                  COMMANDS:\n\
                  \tstart <id>      Create or reuse a task worktree (optional --paths sparse-checkout)\n\
                  \tfinish <id>     Verify clean worktree, run checks, and queue refs/yylo/ready/<id>\n\
+                 \trun             Run single-task loop, parallel task pool, or TOML DAG workflow\n\
                  \tstatus [<id>]   Inspect task states, risk levels, and --conflicts radar\n\
                  \tland            Land one task, --all ready tasks, or run speculative auto-lander\n\
                  \treview <id>     Zero-checkout in-memory merge diff preview (alias: preview)\n\
@@ -2373,6 +2534,9 @@ fn print_root_help(surface: FlowSurface) {
 fn print_subcommand_help(surface: FlowSurface, sub: &str) -> Result<(), String> {
     let bin = surface.as_str();
     match sub {
+        "run" => {
+            runner::print_run_help(surface);
+        }
         "start" => {
             println!(
                 "USAGE:\n\
@@ -2579,7 +2743,7 @@ mod tests {
             assert_eq!(run_in_dir(&argv(&[bin, "--version"]), &cwd).unwrap(), 0);
             assert_eq!(run_in_dir(&argv(&[bin, "--help"]), &cwd).unwrap(), 0);
         }
-        for sub in ["start", "finish", "status", "land", "clean", "doctor"] {
+        for sub in ["start", "finish", "run", "status", "land", "clean", "doctor"] {
             assert_eq!(
                 run_in_dir(&argv(&["yylo-flow", sub, "--help"]), &cwd).unwrap(),
                 0

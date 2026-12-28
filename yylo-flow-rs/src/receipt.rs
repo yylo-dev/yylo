@@ -35,6 +35,7 @@ const SIGKILL: i32 = 9;
 #[cfg(unix)]
 extern "C" {
     fn setpgid(pid: i32, pgid: i32) -> i32;
+    fn getpgrp() -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
@@ -403,7 +404,9 @@ fn execute_single_check(
         // SAFETY: `setpgid(0, 0)` is async-signal-safe per POSIX.1-2008 and allocates nothing.
         unsafe {
             cmd.pre_exec(|| {
-                let _ = setpgid(0, 0);
+                if setpgid(0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 Ok(())
             });
         }
@@ -480,11 +483,14 @@ fn execute_single_check(
 fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
-        let pid = child.id() as i32;
-        if pid > 1 {
-            // SAFETY: `-pid` targets the child's own process group established via `setpgid(0, 0)`.
-            unsafe {
-                let _ = kill(-pid, SIGKILL);
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: `getpgrp(2)` has no failure mode; guard against ever signaling our own group.
+            let own_pgid = unsafe { getpgrp() };
+            if pid > 1 && pid != own_pgid {
+                // SAFETY: `-pid` targets the child's own process group established via `setpgid(0, 0)`.
+                unsafe {
+                    let _ = kill(-pid, SIGKILL);
+                }
             }
         }
     }

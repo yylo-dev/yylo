@@ -321,7 +321,20 @@ pub fn is_ancestor(common_dir: &Path, ancestor: &str, descendant: &str) -> Resul
     }
 }
 
+/// Acquire the repository-wide worktree metadata lock to serialize all `git worktree *`
+/// operations against Git's upstream `.git/worktrees/*/commondir` enumeration race.
+fn acquire_worktree_meta_lock(common_dir: &Path) -> Result<lock::FileLock, String> {
+    let locks_dir = common_dir.join("yylo-flow").join("locks");
+    lock::create_private_dir_all(&locks_dir)?;
+    lock::acquire_lock(&locks_dir.join("worktree-add.lock"))
+}
+
 pub fn worktree_list(common_dir: &Path) -> Result<Vec<WorktreeInfo>, String> {
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
+    worktree_list_unlocked(common_dir)
+}
+
+fn worktree_list_unlocked(common_dir: &Path) -> Result<Vec<WorktreeInfo>, String> {
     let out = git_cmd(common_dir)
         .args(["worktree", "list", "--porcelain", "-z"])
         .output()
@@ -491,6 +504,11 @@ fn parse_worktree_porcelain(text: &str) -> Vec<WorktreeInfo> {
 }
 
 pub fn worktree_prune(common_dir: &Path) -> Result<(), String> {
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
+    worktree_prune_unlocked(common_dir)
+}
+
+fn worktree_prune_unlocked(common_dir: &Path) -> Result<(), String> {
     let out = git_cmd(common_dir)
         .args(["worktree", "prune"])
         .output()
@@ -532,6 +550,7 @@ pub fn worktree_lock(common_dir: &Path, path: &Path, reason: &str) -> Result<(),
     {
         return Err(format!("invalid worktree lock reason: {reason:?}"));
     }
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
     let resolved = canonical_or_raw(path);
     let out = git_cmd(common_dir)
         .args(["worktree", "lock", "--reason", reason, "--"])
@@ -550,6 +569,11 @@ pub fn worktree_lock(common_dir: &Path, path: &Path, reason: &str) -> Result<(),
 }
 
 pub fn worktree_unlock(common_dir: &Path, path: &Path) -> Result<(), String> {
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
+    worktree_unlock_unlocked(common_dir, path)
+}
+
+fn worktree_unlock_unlocked(common_dir: &Path, path: &Path) -> Result<(), String> {
     let resolved = canonical_or_raw(path);
     let out = git_cmd(common_dir)
         .args(["worktree", "unlock", "--"])
@@ -567,8 +591,13 @@ pub fn worktree_unlock(common_dir: &Path, path: &Path) -> Result<(), String> {
     }
 }
 
-fn prune_stale_worktree_entry(common_dir: &Path, path: &Path, short_branch: &str, full_ref: &str) {
-    if let Ok(wts) = worktree_list(common_dir) {
+fn prune_stale_worktree_entry_unlocked(
+    common_dir: &Path,
+    path: &Path,
+    short_branch: &str,
+    full_ref: &str,
+) {
+    if let Ok(wts) = worktree_list_unlocked(common_dir) {
         let dir_name = path.file_name().and_then(|n| n.to_str());
         let branch_leaf = short_branch.rsplit('/').next();
         let mut has_stale = false;
@@ -581,13 +610,13 @@ fn prune_stale_worktree_entry(common_dir: &Path, path: &Path, short_branch: &str
                 let owns_lock = dir_name.is_some_and(|id| is_yylo_locked_for_task(wt, id))
                     || branch_leaf.is_some_and(|id| is_yylo_locked_for_task(wt, id));
                 if owns_lock && !wt.path.exists() {
-                    let _ = worktree_unlock(common_dir, &wt.path);
+                    let _ = worktree_unlock_unlocked(common_dir, &wt.path);
                 }
                 has_stale = true;
             }
         }
         if has_stale {
-            let _ = worktree_prune(common_dir);
+            let _ = worktree_prune_unlocked(common_dir);
         }
     }
 }
@@ -847,13 +876,9 @@ pub fn worktree_add(
     validate_rev_arg(base_sha, "base revision")?;
     let full_ref = format!("refs/heads/{short_branch}");
 
-    prune_stale_worktree_entry(common_dir, path, short_branch, &full_ref);
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
 
-    // Serialize `git worktree add` across concurrent task starts to prevent Git's
-    // upstream `.git/worktrees/*/commondir` enumeration race.
-    let locks_dir = common_dir.join("yylo-flow").join("locks");
-    lock::create_private_dir_all(&locks_dir)?;
-    let _wt_lock = lock::acquire_lock(&locks_dir.join("worktree-add.lock"))?;
+    prune_stale_worktree_entry_unlocked(common_dir, path, short_branch, &full_ref);
 
     let mut cmd = git_cmd(common_dir);
     if rev_parse(common_dir, &full_ref)?.is_some() {
@@ -920,13 +945,9 @@ pub fn worktree_add_sparse(
     verify_sparse_paths_are_trees(common_dir, effective_rev, &validated)?;
     ensure_worktree_config_enabled(common_dir)?;
 
-    prune_stale_worktree_entry(common_dir, path, short_branch, &full_ref);
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
 
-    // Serialize `git worktree add --no-checkout` across concurrent task starts so
-    // parallel Git processes cannot race reading `.git/worktrees/*/commondir`.
-    let locks_dir = common_dir.join("yylo-flow").join("locks");
-    lock::create_private_dir_all(&locks_dir)?;
-    let _wt_lock = lock::acquire_lock(&locks_dir.join("worktree-add.lock"))?;
+    prune_stale_worktree_entry_unlocked(common_dir, path, short_branch, &full_ref);
 
     let mut cmd = git_cmd(common_dir);
     if branch_existed {
@@ -1073,6 +1094,8 @@ pub fn worktree_add_detach(
         _ => commit_or_tree.to_string(),
     };
 
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
+
     let out = git_cmd(common_dir)
         .args(["worktree", "add", "--detach", "--"])
         .arg(path)
@@ -1104,6 +1127,7 @@ fn object_type(common_dir: &Path, oid: &str) -> Result<Option<String>, String> {
 }
 
 pub fn worktree_remove(common_dir: &Path, path: &Path) -> Result<(), String> {
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
     let resolved = canonical_or_raw(path);
     let out = git_cmd(common_dir)
         .args(["worktree", "remove", "--"])
@@ -1124,8 +1148,9 @@ pub fn worktree_remove(common_dir: &Path, path: &Path) -> Result<(), String> {
 /// Force-removes an ephemeral scratch worktree (ONLY for internal scratch check worktrees,
 /// never for user task worktrees!).
 pub(crate) fn worktree_remove_force_scratch(common_dir: &Path, path: &Path) -> Result<(), String> {
+    let _wt_lock = acquire_worktree_meta_lock(common_dir)?;
     let resolved = canonical_or_raw(path);
-    let _ = worktree_unlock(common_dir, &resolved);
+    let _ = worktree_unlock_unlocked(common_dir, &resolved);
     let out = git_cmd(common_dir)
         .args(["worktree", "remove", "--force", "--"])
         .arg(&resolved)
