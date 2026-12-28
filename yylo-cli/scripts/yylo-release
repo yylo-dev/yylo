@@ -697,21 +697,21 @@ EOF
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/${GITHUB_REPO}.git"
+    "url": "git+https://github.com/${GITHUB_REPO}.git"
   },
   "homepage": "https://yylo.dev",
   "bin": {
-    "yy": "./bin/yylo.js",
-    "yylo": "./bin/yylo.js",
-    "ypl": "./bin/yylo.js",
-    "ygg": "./bin/yylo.js",
-    "ygl": "./bin/yylo.js",
-    "ycd": "./bin/yylo.js",
-    "yylo-ledger": "./bin/yylo.js",
-    "yl": "./bin/yylo.js",
-    "yylo-flow": "./bin/yylo.js",
-    "yylo-task": "./bin/yylo.js",
-    "yylo-merge": "./bin/yylo.js"
+    "yy": "bin/yylo.js",
+    "yylo": "bin/yylo.js",
+    "ypl": "bin/yylo.js",
+    "ygg": "bin/yylo.js",
+    "ygl": "bin/yylo.js",
+    "ycd": "bin/yylo.js",
+    "yylo-ledger": "bin/yylo.js",
+    "yl": "bin/yylo.js",
+    "yylo-flow": "bin/yylo.js",
+    "yylo-task": "bin/yylo.js",
+    "yylo-merge": "bin/yylo.js"
   },
   "files": [
     "bin/yylo.js",
@@ -728,8 +728,7 @@ EOF
     "node": ">=18.0.0"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   }
 }
 EOF
@@ -758,7 +757,7 @@ EOF
             printf '  "license": "MIT",\n'
             printf '  "repository": {\n'
             printf '    "type": "git",\n'
-            printf '    "url": "https://github.com/%s.git"\n' "$GITHUB_REPO"
+            printf '    "url": "git+https://github.com/%s.git"\n' "$GITHUB_REPO"
             printf '  },\n'
             printf '  "os": ["%s"],\n' "$os_val"
             printf '  "cpu": ["%s"],\n' "$cpu_val"
@@ -770,8 +769,7 @@ EOF
             printf '  "yyloTarget": "%s",\n' "$tid"
             printf '  "yyloPopulated": %s,\n' "$populated"
             printf '  "publishConfig": {\n'
-            printf '    "access": "public",\n'
-            printf '    "provenance": true\n'
+            printf '    "access": "public"\n'
             printf '  }\n'
             printf '}\n'
         } > "$pkg_dir/package.json"
@@ -975,11 +973,22 @@ pack_single_target() {
         cp "$CLI_DIR/README.md" "$stage/README.md"
     fi
 
-    # Populate matching npm platform package directory with real binaries/assets/skills
+    # Populate matching npm platform package directory with ONLY the 3 real native binaries
+    # (+ yylo-switch), assets, and skills — NOT the 15 POSIX alias symlinks, because `npm pack`
+    # dereferences symlinks into duplicate full copies (~6x bloat) while @yylo/cli's bin/yylo.js
+    # resolves aliases directly to yylo / yylo-ledger / yylo-flow.
     local npm_plat_dir="$out_dir/npm/@yylo-cli-${tid}"
     if [ -d "$npm_plat_dir" ]; then
         rm -rf "$npm_plat_dir/bin" "$npm_plat_dir/assets" "$npm_plat_dir/skills"
-        cp -R "$stage/bin" "$npm_plat_dir/bin"
+        mkdir -p "$npm_plat_dir/bin"
+        cp "$yylo_bin"   "$npm_plat_dir/bin/yylo${ext}"
+        cp "$ledger_bin" "$npm_plat_dir/bin/yylo-ledger${ext}"
+        cp "$flow_bin"   "$npm_plat_dir/bin/yylo-flow${ext}"
+        chmod 755 "$npm_plat_dir/bin/yylo${ext}" "$npm_plat_dir/bin/yylo-ledger${ext}" "$npm_plat_dir/bin/yylo-flow${ext}"
+        if [ -f "$CLI_DIR/scripts/yylo-switch" ]; then
+            cp "$CLI_DIR/scripts/yylo-switch" "$npm_plat_dir/bin/yylo-switch"
+            chmod 755 "$npm_plat_dir/bin/yylo-switch"
+        fi
         [ -d "$stage/assets" ] && cp -R "$stage/assets" "$npm_plat_dir/assets"
         [ -d "$stage/skills" ] && cp -R "$stage/skills" "$npm_plat_dir/skills"
     fi

@@ -310,6 +310,7 @@ jobs:
           # Copy base @yylo/cli meta-package and install.sh from first bundle
           FIRST="$(find "${RUNNER_TEMP}/bundles" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           cp -R "${FIRST}/npm/@yylo-cli" "${OUT}/npm/@yylo-cli"
+          chmod 755 "${OUT}/npm/@yylo-cli/bin/yylo.js"
           cp "${FIRST}/install.sh" "${OUT}/install.sh"
           chmod +x "${OUT}/install.sh"
 
@@ -320,6 +321,7 @@ jobs:
             tb="yylo-v${VER}-${tid}.tar.gz"
             cp "${bdir}/${tb}" "${OUT}/${tb}"
             cp -R "${bdir}/npm/@yylo-cli-${tid}" "${OUT}/npm/@yylo-cli-${tid}"
+            chmod 755 "${OUT}/npm/@yylo-cli-${tid}/bin/"*
             (cd "${OUT}" && sha256sum "${tb}") >> "${OUT}/SHA256SUMS.txt"
           done
           (cd "${OUT}" && sha256sum "install.sh") >> "${OUT}/SHA256SUMS.txt"
