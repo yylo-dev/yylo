@@ -675,10 +675,13 @@ EOF
     cat > "$npm_root/@yylo-cli/README.md" <<EOF
 # ${NPM_SCOPE}/cli v${version}
 
-Zero-bloat native Rust distribution of YYLO v3 (\`yylo\`, \`yylo-ledger\`, \`yylo-flow\`).
+**Website & Docs:** https://yylo.dev
+
+Zero-bloat native Rust distribution of YYLO v3 — bundling \`yylo\` (\`yy\`), \`yylo-ledger\` (\`yl\`), and \`yylo-flow\` (\`yylo-task\` / \`yylo-merge\`) in one sub-1ms binary suite.
 Zero TypeScript runtime compilation, zero \`node_modules\` dependency tree, zero Python venvs.
 
-Install via npm:
+## Install
+
 \`\`\`sh
 npm install -g ${NPM_SCOPE}/cli
 \`\`\`
@@ -687,6 +690,25 @@ Or install standalone native binaries directly without Node:
 \`\`\`sh
 curl -fsSL https://github.com/${GITHUB_REPO}/releases/latest/download/install.sh | sh
 \`\`\`
+
+## Quick Start
+
+\`\`\`sh
+yy init --mode simple --git-hooks   # Initialize project config, AGENTS.md & Git hooks
+yy                                   # Launch default AI harness (pi / codex / agy)
+yy cc                                # Sub-1ms O(1) terminal-scoped session resume
+yl create --kind task --title "..."  # Create a revisioned Ledger task (auto-synced to Git)
+yy task run --tag <TAG> --parallel 4 # Parallel CoW worktrees + zero-checkout merge
+\`\`\`
+
+## Documentation & Links
+
+- Website: https://yylo.dev
+- Getting Started: https://yylo.dev/getting-started
+- YYLO CLI Docs: https://yylo.dev/docs/yylo
+- YYLO Ledger Docs (\`@yylo/ledger\`): https://yylo.dev/docs/yylo-ledger
+- YYLO Flow Docs: https://yylo.dev/docs/yylo-flow
+- Source Repository: https://github.com/${GITHUB_REPO}
 EOF
 
     cat > "$npm_root/@yylo-cli/package.json" <<EOF
@@ -755,6 +777,7 @@ EOF
             printf '  "version": "%s",\n' "$version"
             printf '  "description": "Native YYLO v3 binaries (%s)",\n' "$tid"
             printf '  "license": "MIT",\n'
+            printf '  "homepage": "https://yylo.dev",\n'
             printf '  "repository": {\n'
             printf '    "type": "git",\n'
             printf '    "url": "git+https://github.com/%s.git"\n' "$GITHUB_REPO"
@@ -764,7 +787,7 @@ EOF
             if [ -n "$libc_field" ]; then
                 printf '%s\n' "$libc_field"
             fi
-            printf '  "files": ["bin", "assets", "skills"],\n'
+            printf '  "files": ["bin", "assets", "skills", "README.md"],\n'
             printf '  "preferUnplugged": true,\n'
             printf '  "yyloTarget": "%s",\n' "$tid"
             printf '  "yyloPopulated": %s,\n' "$populated"
@@ -773,6 +796,20 @@ EOF
             printf '  }\n'
             printf '}\n'
         } > "$pkg_dir/package.json"
+
+        cat > "$pkg_dir/README.md" <<EOF
+# ${NPM_SCOPE}/cli-${tid} v${version}
+
+Platform-specific native Rust binaries (\`yylo\`, \`yylo-ledger\`, \`yylo-flow\`) for \`${tid}\`, installed automatically as an optional dependency of [\`${NPM_SCOPE}/cli\`](https://www.npmjs.com/package/${NPM_SCOPE}/cli).
+
+Install the main package:
+\`\`\`sh
+npm install -g ${NPM_SCOPE}/cli
+\`\`\`
+
+- Website & Docs: https://yylo.dev
+- Source: https://github.com/${GITHUB_REPO}
+EOF
     done
 }
 
